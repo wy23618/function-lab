@@ -1,3 +1,6 @@
+export const looksLikeLatex = (value: string) =>
+  /\\(?:[A-Za-z]+|[[(])|^\s*\$/.test(value);
+
 /** Normalize keyboard variants without NFKC, which would erase superscript powers. */
 export function normalizeMathCharacters(input: string): string {
   return input

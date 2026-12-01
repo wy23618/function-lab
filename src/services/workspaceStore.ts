@@ -41,6 +41,7 @@ export function decodeWorkspace(raw: string): WorkspaceState {
         !p ||
         !Number.isFinite(p.x) ||
         !Number.isFinite(p.y) ||
+        (p.origin !== undefined && !["manual", "root", "intersection"].includes(p.origin)) ||
         (p.label !== undefined &&
           (typeof p.label !== "string" || p.label.length > 100)),
     ) ||

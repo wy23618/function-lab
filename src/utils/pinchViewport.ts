@@ -31,11 +31,12 @@ export function movePinch(
   second: GraphPoint,
   width: number,
   height: number,
+  scaleLimits: readonly [number, number] = [1e-12, 100000],
 ): Viewport {
   const distance = Math.hypot(second.x - first.x, second.y - first.y);
   const scale = Math.max(
-    1e-12,
-    Math.min(100000, (start.scale * distance) / start.distance),
+    scaleLimits[0],
+    Math.min(scaleLimits[1], (start.scale * distance) / start.distance),
   );
   return {
     scale,

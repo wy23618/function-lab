@@ -74,6 +74,7 @@ const url = process.env.LAB_URL || "http://127.0.0.1:5173/";
     await page.waitForTimeout(100);
     assert.ok(await button("添加为新函数").isEnabled());
     for (const tool of ["对称", "复合", "更多", "平移"]) {
+      if (tool === "对称" || tool === "复合") await button("更多").click();
       await button(tool).click();
       const after = await page.locator(".function-actions").boundingBox();
       const afterSave = await page.locator(".action-save").boundingBox();

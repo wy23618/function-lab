@@ -1,8 +1,9 @@
+import { parse } from "mathjs";
 import type { FunctionDefinition, GraphPoint } from "../types/function";
 import { derivativeExpression } from "./analysisEngine";
 import { derived } from "./transformEngine";
 import { evaluateFunction } from "./functionSampler";
-import { compileExpression, prepareExpression } from "./expressionParser";
+import { isSmoothExpression, parseFiniteConstant } from "./expressionParser";
 
 export type Integrand = ((x: number) => number) & { reciprocalSine?: boolean };
 export function functionIntegrand(source?: FunctionDefinition): Integrand {
@@ -42,20 +43,10 @@ function reciprocalSinePrimitive(x: number): number {
 }
 
 export function constantValue(text: string, infinite = false): number {
-  const raw = text.trim().replaceAll("∞", "Infinity");
-  if (infinite && /^[+]?Infinity$/i.test(raw)) return Infinity;
-  if (infinite && /^-Infinity$/i.test(raw)) return -Infinity;
-  const prepared = prepareExpression(raw);
-  if (
-    Object.keys(prepared.parameters).length ||
-    (/[A-Za-z]/.test(prepared.variable) &&
-      new RegExp(`\\b${prepared.variable}\\b`).test(prepared.expression))
-  )
-    throw new Error("请输入常数，例如 0、pi/2 或 -2。");
-  const value = compileExpression(raw)(0);
-  if (!Number.isFinite(value))
-    throw new Error("端点必须是实数；反常积分可用 ±∞。");
-  return value;
+  const raw = text.trim().replace(/[−–]/g, "-").replace(/\s+/g, "").replaceAll("∞", "Infinity");
+  if (infinite && /^\+?inf(?:inity)?$/i.test(raw)) return Infinity;
+  if (infinite && /^-inf(?:inity)?$/i.test(raw)) return -Infinity;
+  return parseFiniteConstant(text);
 }
 
 export function derivativeChain(
@@ -64,6 +55,12 @@ export function derivativeChain(
 ): FunctionDefinition[] {
   if (!Number.isInteger(order) || order < 1 || order > 12)
     throw new Error("请选择 1–12 阶导数。");
+  let smooth = false;
+  if (source.domain.min === -Infinity && source.domain.max === Infinity &&
+      !source.domainConstraints?.length && !source.differentiabilityChecks?.length &&
+      !Object.keys(source.bindings ?? {}).length) {
+    try { smooth = isSmoothExpression(parse(source.currentExpression)); } catch { /* use numeric checks */ }
+  }
   const chain: FunctionDefinition[] = [];
   let previous = source;
   for (let i = 1; i <= order; i++) {
@@ -77,7 +74,7 @@ export function derivativeChain(
       `d^${i}/dx^${i}`,
       "逐阶求符号导数，保留来源函数的可导性约束。",
     );
-    next.differentiabilityChecks = [
+    if (!smooth) next.differentiabilityChecks = [
       ...(previous.differentiabilityChecks || []),
       {
         expression: previous.currentExpression,
@@ -252,6 +249,25 @@ export function quadrature(
   if (a === b) return { value: 0, reliable: true };
   const value = refine(a, b, rule(a, b), tolerance, 0);
   return { value, reliable: reliable && Number.isFinite(value) };
+}
+
+/** Numerical Cauchy PV for a finite interval with a specified single interior point. */
+export function estimatePrincipalValue(f: Integrand, from: number, to: number, center: number) {
+  if (![from, to, center].every(Number.isFinite) || !((from < center && center < to) || (to < center && center < from))) return null;
+  const left = Math.min(from, to), right = Math.max(from, to);
+  const radius = Math.min(center - left, right - center);
+  const rows = [];
+  for (let i = 3; i <= 12; i++) {
+    const epsilon = radius * 2 ** -i;
+    const l = integrate(f, left, center - epsilon);
+    const r = integrate(f, center + epsilon, right);
+    if (l.status !== "stable" || r.status !== "stable") return { rows, value: NaN };
+    rows.push({ epsilon, value: Math.sign(to - from) * (l.value + r.value) });
+  }
+  const tail = rows.slice(-3);
+  const value = tail[2].value;
+  const stable = tail.every(row => Math.abs(row.value - value) < 1e-8 * (1 + Math.abs(value)));
+  return { rows, value: stable ? value : NaN };
 }
 
 export interface IntegralResult {

@@ -1,7 +1,7 @@
 import { parse } from "mathjs";
 import type { MathNode } from "mathjs";
 import type { FunctionDefinition } from "../types/function";
-import { prepareExpression, normalizeExpression } from "./expressionParser";
+import { prepareExpression, normalizeExpression, parseDomain } from "./expressionParser";
 import type { ExpressionContext } from "./expressionParser";
 import { makeFunction } from "./transformEngine";
 import { evaluateFunction } from "./functionSampler";
@@ -27,7 +27,10 @@ export function prepareFunction(
   }
   for (const [name, fn] of Object.entries(previous?.bindings ?? {}))
     if (!candidates.has(name)) candidates.set(name, fn);
-  const prepared = prepareExpression(input, [...candidates.keys()]);
+  const [body, restriction, extra] = input.split(";");
+  if (extra !== undefined || (restriction !== undefined && !restriction.trim()))
+    throw new Error("定义域写在分号后，例如 f(x)=x^2; [0,2]。");
+  const prepared = prepareExpression(body, [...candidates.keys()]);
   if (
     !prepared.name &&
     previous?.variable &&
@@ -69,6 +72,7 @@ export function prepareFunction(
     originalExpression: previous?.originalExpression ?? prepared.expression,
     variable: prepared.variable,
     parameters,
+    domain: restriction === undefined ? fn.domain : parseDomain(restriction, prepared.variable),
     bindings,
     liveBindings,
     alias,

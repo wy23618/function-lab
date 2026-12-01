@@ -173,7 +173,7 @@ async function drag(page, context, from, to, touch) {
       await pause(page);
       assert.match(
         await page.locator(".study-insight").innerText(),
-        /左右斜率分别为 -1、2/,
+        /左右斜率为 -1、2/,
       );
       await source(page, "x==0 ? 7 : sin(x)/x");
       await pause(page);

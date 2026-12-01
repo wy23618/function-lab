@@ -1,4 +1,6 @@
-import { useState, useEffect, useRef } from "react";
+import { parseReflectionLine } from "../services/symmetryEngine";
+import { evaluateFunction } from "../services/functionSampler";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { ChevronDown, ArrowLeftRight } from "lucide-react";
 import type { FunctionDefinition, GraphPoint } from "../types/function";
 import { ALL_DOMAIN } from "../types/function";
@@ -7,9 +9,8 @@ import {
   canonicalExpression,
 } from "../services/functionContext";
 import { transform, reflect } from "../services/transformEngine";
-import { parseDomain } from "../services/expressionParser";
-import { parseReflectionLine } from "../services/symmetryEngine";
-import { formatDomain } from "../utils/formatMath";
+import { parseDomain, parseFiniteConstant } from "../services/expressionParser";
+import { formatDomain, formatNumber } from "../utils/formatMath";
 import MathFormula from "./MathFormula";
 
 type Props = {
@@ -24,6 +25,7 @@ type Props = {
   error: string;
   onSelect: (id: string) => void;
   onOpen: (mode: string) => void;
+  onLimit: () => void;
   onClose: () => void;
   onCancel: () => void;
   hidden: boolean;
@@ -39,6 +41,7 @@ type Props = {
   points: GraphPoint[];
   onPoints: (points: GraphPoint[]) => void;
   onRefs: (lines: { a: number; b: number; c: number }[]) => void;
+  onCorrespondence: (points: GraphPoint[]) => void;
 };
 const symmetries = [
   ["y", "Y 轴"],
@@ -51,10 +54,12 @@ const toolGroups = [
   {
     label: "变换图像",
     tools: [
+      ["symmetry", "对称"],
+      ["compose", "复合"],
       ["scale", "伸缩"],
+      ["absolute", "绝对值变换"],
+      ["geometry", "直线镜像"],
       ["inverse", "反函数", true],
-      ["absolute", "绝对值"],
-      ["geometry", "直线对称"],
     ],
   },
   {
@@ -89,7 +94,6 @@ export default function FunctionActions(props: Props) {
         innerId: string;
         outerId: string;
         domain: string;
-        line: string;
         symmetry: string;
       }
     >
@@ -102,7 +106,6 @@ export default function FunctionActions(props: Props) {
     innerId: "",
     outerId: "",
     domain: "",
-    line: "y=x",
     symmetry: "",
   };
   const session = sessions[current.id] || defaults;
@@ -114,7 +117,6 @@ export default function FunctionActions(props: Props) {
     innerId,
     outerId,
     domain,
-    line,
     symmetry,
   } = session;
   const update = (patch: Partial<typeof session>) =>
@@ -126,14 +128,16 @@ export default function FunctionActions(props: Props) {
     setB = (b: number) => update({ b });
   const setVertical = (vertical: number) => update({ vertical }),
     setHorizontal = (horizontal: number) => update({ horizontal });
-  const setDomain = (domain: string) => update({ domain }),
-    setLine = (line: string) => update({ line });
+  const setDomain = (domain: string) => update({ domain });
+  const [line, setLine] = useState("y=x");
+  const [correspondenceInput, setCorrespondenceInput] = useState("1");
+  const [trackCorrespondence, setTrackCorrespondence] = useState(false);
   const skipSavedPreview = useRef<FunctionDefinition[] | null>(null);
   const analyzedSource = useRef<{
     source: FunctionDefinition;
     mode: string;
   } | null>(null);
-  const mainModes = ["translate", "symmetry", "compose", "analysis", "more"];
+  const mainModes = ["translate", "analysis", "more"];
   const selectedMode = mainModes.includes(mode) ? mode : "more";
   const analysisOnly =
     [
@@ -142,7 +146,6 @@ export default function FunctionActions(props: Props) {
       "intersections",
       "domain",
       "parameters",
-      "history",
     ].includes(mode) ||
     (["more", "analysis"].includes(mode) && !preview);
   const candidates = functions.filter((fn) => fn.kind === "function");
@@ -151,6 +154,22 @@ export default function FunctionActions(props: Props) {
     candidates.find((fn) => fn.id === innerId) ||
     candidates.find((fn) => fn.id !== current.id) ||
     current;
+  const correspondence = useMemo(() => {
+    if (!open || !trackCorrespondence || !["translate", "scale", "compose"].includes(mode)) return [];
+    let x: number;
+    try { x = parseFiniteConstant(correspondenceInput); } catch { return []; }
+    const y = evaluateFunction(mode === "compose" ? inner : current, x);
+    const start = { x, y, label: mode === "compose" ? "内函数" : "原点 P" };
+    if (mode === "translate") return [start, { x: x + a, y: y + b, label: "平移点" }];
+    if (mode === "scale") return horizontal === 0 ? [] : [start, { x: x / horizontal, y: y * vertical, label: "伸缩点" }];
+    const output = evaluateFunction(outer, y);
+    return [start, { x: y, y: output, label: "外函数" }, { x, y: output, label: "复合点" }];
+  }, [open, trackCorrespondence, mode, correspondenceInput, current, inner, outer, a, b, horizontal, vertical]);
+  const onCorrespondence = props.onCorrespondence;
+  useEffect(() => {
+    onCorrespondence(correspondence.filter(point => Number.isFinite(point.x) && Number.isFinite(point.y)));
+  }, [correspondence, onCorrespondence]);
+
   const missingInner = !!innerId && !candidates.some((fn) => fn.id === innerId);
   const missingOuter = !!outerId && !candidates.some((fn) => fn.id === outerId);
   const run = (task: () => void) => {
@@ -180,7 +199,7 @@ export default function FunctionActions(props: Props) {
     }
     if (mode === "compose") {
       if (missingInner || missingOuter) {
-        props.onError("来源函数已删除，请重新选择内函数或外函数。");
+        props.onError("来源已删除，请重新选择。");
         return;
       }
       composition();
@@ -262,8 +281,6 @@ export default function FunctionActions(props: Props) {
         </label>
         {[
           ["translate", "平移"],
-          ["symmetry", "对称"],
-          ["compose", "复合"],
           ["analysis", "分析"],
           ["more", "更多"],
         ].map(([key, label]) => (
@@ -281,6 +298,7 @@ export default function FunctionActions(props: Props) {
             {label}
           </button>
         ))}
+        {current.kind === "function" && <button type="button" onClick={props.onLimit}>极限</button>}
         {
           <button
             className="action-collapse"
@@ -302,10 +320,17 @@ export default function FunctionActions(props: Props) {
               ‹ 更多操作
             </button>
           )}
+          {["translate", "scale", "compose"].includes(mode) && (
+            <details className="corresponding-points" onToggle={event => setTrackCorrespondence(event.currentTarget.open)}>
+              <summary>跟踪对应点</summary>
+              <label>原横坐标 <input value={correspondenceInput} onChange={event => setCorrespondenceInput(event.target.value)} /></label>
+              <div>{correspondence.map(point => <span key={point.label}>{point.label} ({formatNumber(point.x)}, {formatNumber(point.y)}) </span>)}</div>
+            </details>
+          )}
           {mode === "translate" && (
             <>
               <span className="action-description">
-                拖动调节，虚线显示新函数
+                虚线为变换预览
               </span>
               <Adjustment
                 label="横向平移"
@@ -326,7 +351,7 @@ export default function FunctionActions(props: Props) {
           {mode === "symmetry" && (
             <>
               <span className="action-description">
-                选择对称轴，查看虚线结果
+                选对称轴预览
               </span>
               <div className="action-options">
                 {symmetries.map(([key, label]) => (
@@ -439,18 +464,8 @@ export default function FunctionActions(props: Props) {
               </div>
               <details className="composition-rules">
                 <summary>复合规则与定义域</summary>
-                <p>
-                  {outer.alias}({inner.alias}({inner.variable || "x"})) 表示先算{" "}
-                  {inner.alias}，再把结果代入 {outer.alias}
-                  ；交换顺序通常会得到不同函数，复合不等于相乘。
-                </p>
-                <p>
-                  只有输入属于内函数定义域，并且内函数结果属于外函数定义域时，结果才有定义。自变量沿用内函数的{" "}
-                  {inner.variable || "x"}。
-                </p>
-                <p>
-                  允许自复合。修改来源函数时结果会联动，删除来源时保留删除前的结果；不允许循环引用。
-                </p>
+                <p>先算 {inner.alias}，再代入 {outer.alias}。</p>
+                <p>内外两次代入都须满足各自定义域。修改来源后，复合结果随之更新。</p>
               </details>
             </div>
           )}
@@ -738,7 +753,7 @@ export default function FunctionActions(props: Props) {
                   对照原点对称
                 </button>
               </div>
-              <small>对照虚线仅用于观察，不进入函数列表。</small>
+              <small>虚线为临时对照。</small>
             </div>
           )}
           {mode === "roots" && (

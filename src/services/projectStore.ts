@@ -42,6 +42,8 @@ export function validateFunctions(data: unknown): FunctionDefinition[] {
       typeof f.name !== "string" ||
       typeof f.currentExpression !== "string" ||
       f.currentExpression.length > 4000 ||
+      (f.sourceLatex !== undefined &&
+        (typeof f.sourceLatex !== "string" || f.sourceLatex.length > 4000)) ||
       typeof f.originalExpression !== "string" ||
       !/^#[0-9a-f]{6}$/i.test(f.color) ||
       typeof f.visible !== "boolean" ||

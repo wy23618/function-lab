@@ -1,0 +1,187 @@
+.photo-formula {
+  width: min(94vw, 62rem);
+  max-height: min(90dvh, calc(var(--photo-visual-height, 100dvh) - 24px));
+  overflow: auto;
+  border: 1px solid #a8bab3;
+  border-radius: 14px;
+  padding: 1.2rem;
+  color: #173830;
+}
+.photo-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.photo-compare section:only-child {
+  grid-column: 1 / -1;
+}
+.photo-graph-stage {
+  position: relative;
+  height: clamp(105px, 23dvh, 245px);
+}
+.photo-formula .photo-graph {
+  border: 1px solid #dfe2e6;
+  padding: 0.35rem;
+  overflow: hidden;
+}
+.photo-formula details pre {
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.photo-formula footer {
+  position: sticky;
+  bottom: -1.2rem;
+  background: white;
+  padding: 0.5rem 0 calc(0.5rem + env(safe-area-inset-bottom));
+}
+@media (max-width: 650px) {
+  .photo-formula {
+    padding: 0.8rem;
+    max-height: min(94dvh, calc(var(--photo-visual-height, 100dvh) - 12px));
+  }
+  .photo-compare {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.2rem;
+  }
+  .photo-formula img {
+    max-height: 29dvh;
+  }
+  .photo-formula footer {
+    bottom: -0.8rem;
+  }
+}
+.photo-formula::backdrop {
+  background: #102d2766;
+}
+.photo-formula h2,
+.photo-formula footer {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.photo-formula label,
+.photo-formula small {
+  display: block;
+  margin: 0.8rem 0;
+}
+.photo-formula input,
+.photo-formula textarea {
+  display: block;
+  width: 100%;
+  margin-top: 0.4rem;
+  padding: 0.5rem;
+}
+.photo-formula textarea {
+  resize: vertical;
+  font: inherit;
+}
+.photo-formula .ReactCrop {
+  display: table;
+  margin: 0.6rem auto;
+}
+.photo-formula img {
+  max-height: 36dvh;
+  max-width: 100%;
+}
+.photo-formula button {
+  border: 1px solid #b3c7bc;
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.8rem;
+}
+.photo-formula footer {
+  justify-content: flex-end;
+  margin-top: 1rem;
+}
+.photo-result {
+  overflow-x: auto;
+  padding: 0.8rem 0;
+}
+.photo-inputs {
+  display: flex;
+  gap: 0.6rem;
+}
+.photo-inputs label {
+  position: relative;
+  border: 1px solid #b3c7bc;
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.8rem;
+  cursor: pointer;
+}
+.photo-inputs input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.photo-inputs label:focus-within {
+  outline: 2px solid currentColor;
+}
+.photo-library-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.photo-library-list {
+  list-style: none;
+  padding: 0;
+  max-height: 12rem;
+  overflow: auto;
+}
+.photo-library-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+.photo-library-list li button:first-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: start;
+}
+.photo-usage {
+  margin: 0.8rem 0;
+  font-size: 0.88rem;
+}
+.photo-usage summary {
+  cursor: pointer;
+}
+.photo-usage p {
+  margin: 0.45rem 0;
+}
+
+.photo-formula footer {
+  flex-wrap: wrap;
+  border-top: 1px solid #e3ebe7;
+  z-index: 1;
+}
+.photo-formula footer button { min-height: 40px; }
+.photo-formula footer .photo-primary:not(:disabled) {
+  background: #17694f;
+  border-color: #17694f;
+  color: #fff;
+}
+.photo-formula footer .photo-primary:not(:disabled):hover { background: #12573f; }
+
+.photo-formula .photo-correction {
+  margin-bottom: 0.65rem;
+}
+.photo-formula .photo-correction p {
+  margin: 0 0 0.5rem;
+}
+.photo-integral-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.35rem 0.6rem;
+  margin-bottom: 0.65rem;
+}
+.photo-integral-fields label {
+  margin: 0;
+}
+.photo-integral-fields label:first-child,
+.photo-integral-fields p {
+  grid-column: 1 / -1;
+}

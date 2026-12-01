@@ -156,7 +156,7 @@ const url = process.env.LAB_URL || "http://127.0.0.1:5173/";
     await button("分析").click();
     await button("零点").click();
     await button("设置").click();
-    await page.getByText("网格", { exact: true }).first().click();
+    await page.getByText("网格", { exact: true }).click();
     await button("关闭").click();
     await page.waitForTimeout(400);
     const before = await page.evaluate(() =>

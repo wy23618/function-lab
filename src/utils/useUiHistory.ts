@@ -7,6 +7,8 @@ export type UiSnapshot = {
   help: boolean;
   palette: boolean;
   landscape: boolean;
+  photo?: boolean;
+  plane?: boolean;
 };
 const base: UiSnapshot = {
   panel: false,
@@ -27,6 +29,8 @@ export function uiLayers(s: UiSnapshot): string[] {
     ...(s.settings ? ["settings"] : []),
     ...(s.help ? ["help"] : []),
     ...(s.palette ? ["palette"] : []),
+    ...(s.plane ? ["plane"] : []),
+    ...(s.photo ? ["photo"] : []),
   ];
 }
 export function uiAtDepth(s: UiSnapshot, depth: number): UiSnapshot {
@@ -39,6 +43,8 @@ export function uiAtDepth(s: UiSnapshot, depth: number): UiSnapshot {
     settings: keys.has("settings"),
     help: keys.has("help"),
     palette: keys.has("palette"),
+    ...(s.photo === undefined ? {} : { photo: keys.has("photo") }),
+    ...(s.plane === undefined ? {} : { plane: keys.has("plane") }),
   };
 }
 /** Each overlay gets a history frame; button dismissals don't reopen stale layers. */

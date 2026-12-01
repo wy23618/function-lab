@@ -1,10 +1,12 @@
+import { formatNumber as formatFinite } from "../utils/formatMath";
+import { samplingFeatures } from "../services/expressionBreaks";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   FunctionDefinition,
   GraphPoint,
   Viewport,
 } from "../types/function";
-import { sampleFunction } from "../services/functionSampler";
+import { endpointMarkers, sampleFunction } from "../services/functionSampler";
 import { pointLabel } from "../utils/pointLabels";
 import { beginPinch, movePinch } from "../utils/pinchViewport";
 import type { PinchAnchor } from "../utils/pinchViewport";
@@ -41,18 +43,20 @@ interface Props {
   overlayKey?: string;
   viewport: Viewport;
   onViewportChange: (viewport: Viewport) => void;
+  scaleLimits?: readonly [number, number];
+  onBoxZoom?: (viewport: Viewport) => void;
   grid: boolean;
   axes: boolean;
   ticks: boolean;
   axisLabels?: AxisLabelMode;
+  verticalFactor?: number;
   points: GraphPoint[];
   onPoint: (point: GraphPoint) => void;
   referenceLines: { a: number; b: number; c: number }[];
   onHover?: (point: GraphPoint | null) => void;
 }
 
-const formatNumber = (value: number) =>
-  Math.abs(value) < 1e-10 ? "0" : Number(value.toPrecision(5)).toString();
+const formatNumber = (value: number) => formatFinite(value, 5);
 const gridStep = (scale: number) => {
   const target = 50 / scale;
   const power = 10 ** Math.floor(Math.log10(target));
@@ -156,6 +160,8 @@ export default function GraphCanvas(props: Props) {
     referenceLines,
     onHover,
   } = props;
+  const verticalFactor = props.verticalFactor ?? 1;
+  const yScale = viewport.scale * verticalFactor;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const activeHandle = useRef<string | null>(null);
   const forcedPan = useRef(false);
@@ -176,6 +182,9 @@ export default function GraphCanvas(props: Props) {
   const latest = useRef(props);
   latest.current = props;
   const [size, setSize] = useState({ width: 800, height: 600 });
+  const [region, setRegion] = useState<{ start: GraphPoint; end: GraphPoint } | null>(null);
+  const regionStart = useRef<GraphPoint | null>(null);
+  const [curveChoices, setCurveChoices] = useState<string[]>([]);
   const [hover, setHover] = useState<GraphPoint | null>(null);
   const [dragging, setDragging] = useState(false);
   const [settling, setSettling] = useState(false);
@@ -195,11 +204,11 @@ export default function GraphCanvas(props: Props) {
   );
   const toScreen = (point: GraphPoint): GraphPoint => ({
     x: size.width / 2 + (point.x - viewport.cx) * viewport.scale,
-    y: size.height / 2 - (point.y - viewport.cy) * viewport.scale,
+    y: size.height / 2 - (point.y - viewport.cy) * yScale,
   });
   const toWorld = (x: number, y: number): GraphPoint => ({
     x: viewport.cx + (x - size.width / 2) / viewport.scale,
-    y: viewport.cy - (y - size.height / 2) / viewport.scale,
+    y: viewport.cy - (y - size.height / 2) / yScale,
   });
 
   useEffect(() => {
@@ -224,10 +233,11 @@ export default function GraphCanvas(props: Props) {
       const { x, y } = canvasPosition(canvas, event.clientX, event.clientY);
       const bounds = { width: canvas.clientWidth, height: canvas.clientHeight };
       const current = latest.current.viewport;
+      const [minScale, maxScale] = latest.current.scaleLimits ?? [1e-12, 100000];
       const scale = Math.max(
-        1e-12,
+        minScale,
         Math.min(
-          100000,
+          maxScale,
           current.scale *
             Math.exp(-Math.max(-300, Math.min(300, event.deltaY)) * 0.0015),
         ),
@@ -238,18 +248,25 @@ export default function GraphCanvas(props: Props) {
           current.cx + (x - bounds.width / 2) * (1 / current.scale - 1 / scale),
         cy:
           current.cy -
-          (y - bounds.height / 2) * (1 / current.scale - 1 / scale),
+          (y - bounds.height / 2) * (1 / current.scale - 1 / scale) / (latest.current.verticalFactor ?? 1),
       });
     };
     canvas.addEventListener("wheel", wheel, { passive: false });
     return () => canvas.removeEventListener("wheel", wheel);
   }, []);
 
+  const sampleCache = useRef(new WeakMap<FunctionDefinition, {
+    min: number;
+    max: number;
+    count: number;
+    endpoints: ReturnType<typeof endpointMarkers>;
+    segments: ReturnType<typeof sampleFunction>;
+  }>());
   const sampled = useMemo(() => {
     const min = viewport.cx - size.width / (2 * viewport.scale);
     const max = viewport.cx + size.width / (2 * viewport.scale);
-    const minY = viewport.cy - size.height / (2 * viewport.scale);
-    const maxY = viewport.cy + size.height / (2 * viewport.scale);
+    const minY = viewport.cy - size.height / (2 * yScale);
+    const maxY = viewport.cy + size.height / (2 * yScale);
     const corners = [
       { x: min, y: minY },
       { x: min, y: maxY },
@@ -260,20 +277,26 @@ export default function GraphCanvas(props: Props) {
       .filter((fn) => fn.visible)
       .map((fn) => {
         const [sourceMin, sourceMax] = sourceParameterRange(fn, corners);
-        return {
-          fn,
-          color: fn.color,
-          segments: sampleFunction(
-            fn,
-            sourceMin,
-            sourceMax,
-            props.sampleCount ??
-              Math.max(1200, Math.round(Math.max(size.width, size.height) * 2)),
-          ),
-        };
+        const count = props.sampleCount ??
+          Math.max(1200, Math.round(Math.max(size.width, size.height) * 2));
+        let sample = sampleCache.current.get(fn);
+        if (!sample || sample.min !== sourceMin || sample.max !== sourceMax || sample.count !== count) {
+          sample = {
+            min: sourceMin, max: sourceMax, count,
+            endpoints: endpointMarkers(fn, sourceMin, sourceMax),
+            segments: sampleFunction(fn, sourceMin, sourceMax, count),
+          };
+          sampleCache.current.set(fn, sample);
+        }
+        return { fn, color: fn.color, endpoints: sample.endpoints, segments: sample.segments };
       });
-  }, [functions, viewport, size, props.sampleCount]);
+  }, [functions, viewport, size, props.sampleCount, yScale]);
 
+  const samplingHint = useMemo(() => {
+    if (!selectedFunction || selectedFunction.kind !== "function") return false;
+    const halfWidth = size.width / (2 * viewport.scale);
+    return samplingFeatures(selectedFunction, viewport.cx - halfWidth, viewport.cx + halfWidth, size.width).unresolved;
+  }, [selectedFunction, size.width, viewport.cx, viewport.scale]);
   useEffect(() => {
     setSettling(true);
     const timer = setTimeout(() => {
@@ -327,7 +350,7 @@ export default function GraphCanvas(props: Props) {
       return [];
     const screen = (point: GraphPoint) => ({
       x: size.width / 2 + (point.x - viewport.cx) * viewport.scale,
-      y: size.height / 2 - (point.y - viewport.cy) * viewport.scale,
+      y: size.height / 2 - (point.y - viewport.cy) * yScale,
     });
     const ctx = document.createElement("canvas").getContext("2d")!;
     ctx.font = "italic 20px Georgia";
@@ -391,11 +414,11 @@ export default function GraphCanvas(props: Props) {
           : [
               screen({
                 x: -line.c / line.a,
-                y: viewport.cy - size.height / (2 * viewport.scale),
+                y: viewport.cy - size.height / (2 * yScale),
               }),
               screen({
                 x: -line.c / line.a,
-                y: viewport.cy + size.height / (2 * viewport.scale),
+                y: viewport.cy + size.height / (2 * yScale),
               }),
             ];
       const edge = clipSegment(
@@ -418,7 +441,7 @@ export default function GraphCanvas(props: Props) {
       labelAnchorCache.current.set(label.id, {
         world: {
           x: viewport.cx + (label.anchor.x - size.width / 2) / viewport.scale,
-          y: viewport.cy - (label.anchor.y - size.height / 2) / viewport.scale,
+          y: viewport.cy - (label.anchor.y - size.height / 2) / yScale,
         },
         dx: label.dx,
         dy: label.dy,
@@ -443,6 +466,7 @@ export default function GraphCanvas(props: Props) {
     props.selected,
     props.showCurveLabels,
     symbolicAxes,
+    yScale,
   ]);
 
   useEffect(() => {
@@ -450,6 +474,8 @@ export default function GraphCanvas(props: Props) {
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    const measureDraw = import.meta.env.DEV && new URLSearchParams(window.location.search).has("measureDraw");
+    const drawStart = measureDraw ? performance.now() : 0;
     const ratio = window.devicePixelRatio || 1;
     canvas.width = Math.round(size.width * ratio);
     canvas.height = Math.round(size.height * ratio);
@@ -459,11 +485,12 @@ export default function GraphCanvas(props: Props) {
     ctx.fillRect(0, 0, size.width, size.height);
     const minX = viewport.cx - size.width / (2 * viewport.scale);
     const maxX = viewport.cx + size.width / (2 * viewport.scale);
-    const minY = viewport.cy - size.height / (2 * viewport.scale);
-    const maxY = viewport.cy + size.height / (2 * viewport.scale);
+    const minY = viewport.cy - size.height / (2 * yScale);
+    const maxY = viewport.cy + size.height / (2 * yScale);
     const symbolicStep = piTickStep(viewport.scale);
     const step = gridStep(viewport.scale);
-    const yStep = step;
+    const yStep = gridStep(yScale);
+    const symbolicYStep = piTickStep(yScale);
     const origin = toScreen({ x: 0, y: 0 });
     ctx.font = "12px Georgia, serif";
     ctx.textBaseline = "middle";
@@ -539,14 +566,14 @@ export default function GraphCanvas(props: Props) {
     if (ticks && symbolicAxes.y) {
       ctx.textAlign = "right";
       for (
-        let value = Math.ceil(minY / symbolicStep.step) * symbolicStep.step,
+        let value = Math.ceil(minY / symbolicYStep.step) * symbolicYStep.step,
           count = 0;
         value <= maxY && count < 500;
-        value += symbolicStep.step, count++
+        value += symbolicYStep.step, count++
       ) {
-        if (Math.abs(value) < symbolicStep.step * 1e-8) continue;
+        if (Math.abs(value) < symbolicYStep.step * 1e-8) continue;
         ctx.fillText(
-          formatPiTick(Math.round(value / symbolicStep.step), symbolicStep),
+          formatPiTick(Math.round(value / symbolicYStep.step), symbolicYStep),
           Math.max(55, Math.min(size.width - 8, origin.x - 10)),
           toScreen({ x: 0, y: value }).y,
         );
@@ -672,6 +699,16 @@ export default function GraphCanvas(props: Props) {
           });
           ctx.stroke();
         });
+        ctx.setLineDash([]);
+        for (const marker of curve.endpoints) {
+          const point = toScreen(marker);
+          if (point.x < -5 || point.x > size.width + 5 || point.y < -5 || point.y > size.height + 5) continue;
+          ctx.beginPath();
+          ctx.arc(point.x, point.y, 4, 0, Math.PI * 2);
+          ctx.fillStyle = marker.filled ? fn.color : "#fff";
+          ctx.fill();
+          ctx.stroke();
+        }
       });
     ctx.globalAlpha = 1;
     ctx.setLineDash([]);
@@ -738,6 +775,7 @@ export default function GraphCanvas(props: Props) {
       ctx.fill();
     }
     ctx.restore();
+    if (measureDraw) performance.measure("function-lab-canvas-draw", { start: drawStart, end: performance.now() });
   }, [
     functions,
     sampled,
@@ -754,6 +792,7 @@ export default function GraphCanvas(props: Props) {
     symbolicAxes,
     props.calculus,
     props.handles,
+    yScale,
   ]);
 
   const locate = (x: number, y: number) => {
@@ -794,7 +833,7 @@ export default function GraphCanvas(props: Props) {
     if (fingers.length >= 2 && bounds) {
       const [first, second] = fingers;
       pinch.current = beginPinch(
-        current,
+        { ...current, cy: current.cy * verticalFactor },
         first,
         second,
         bounds.width,
@@ -838,6 +877,7 @@ export default function GraphCanvas(props: Props) {
       <canvas
         ref={canvasRef}
         className="graph-canvas"
+        data-vertical-factor={verticalFactor}
         data-x-axis-labels={symbolicAxes.x ? "pi" : "numeric"}
         data-y-axis-labels={symbolicAxes.y ? "pi" : "numeric"}
         aria-label={
@@ -856,6 +896,13 @@ export default function GraphCanvas(props: Props) {
         }}
         onPointerDown={(event) => {
           if (event.button !== 0 && event.button !== 1) return;
+          setCurveChoices([]);
+          if (props.onBoxZoom && pointers.current.size === 0 && event.button === 0)
+            regionStart.current = canvasPosition(event.currentTarget, event.clientX, event.clientY);
+          if (pointers.current.size > 0) {
+            regionStart.current = null;
+            setRegion(null);
+          }
           forcedPan.current = event.shiftKey || event.button === 1;
           event.currentTarget.setPointerCapture(event.pointerId);
           if (pointers.current.size === 0)
@@ -906,18 +953,22 @@ export default function GraphCanvas(props: Props) {
           );
           if (pointers.current.has(event.pointerId)) {
             pointers.current.set(event.pointerId, point);
+            if (regionStart.current) {
+              setRegion({ start: regionStart.current, end: point });
+              return;
+            }
             const fingers = [...pointers.current.values()];
             if (pinch.current && fingers.length >= 2) {
               const [first, second] = fingers;
-              updateGesture(
-                movePinch(
+              const next = movePinch(
                   pinch.current,
                   first,
                   second,
                   bounds.width,
                   bounds.height,
-                ),
-              );
+                  props.scaleLimits,
+                );
+              updateGesture({ ...next, cy: next.cy / verticalFactor });
             } else if (activeHandle.current) {
               const handle = props.handles?.find(
                 (h) => h.id === activeHandle.current,
@@ -936,7 +987,7 @@ export default function GraphCanvas(props: Props) {
                   cx:
                     drag.current.viewport.cx - dx / drag.current.viewport.scale,
                   cy:
-                    drag.current.viewport.cy + dy / drag.current.viewport.scale,
+                    drag.current.viewport.cy + dy / (drag.current.viewport.scale * verticalFactor),
                 });
             }
           } else if (
@@ -953,6 +1004,22 @@ export default function GraphCanvas(props: Props) {
         }}
         onPointerUp={(event) => {
           if (!pointers.current.has(event.pointerId)) return;
+          if (regionStart.current) {
+            const start = regionStart.current;
+            const end = canvasPosition(event.currentTarget, event.clientX, event.clientY);
+            const width = Math.abs(end.x - start.x), height = Math.abs(end.y - start.y);
+            if (width >= 10 && height >= 10) {
+              const center = toWorld((start.x + end.x) / 2, (start.y + end.y) / 2);
+              props.onBoxZoom?.({
+                cx: center.x, cy: center.y,
+                scale: Math.min(100000, viewport.scale * Math.min(size.width / width, size.height / height)),
+              });
+            }
+            regionStart.current = null;
+            setRegion(null);
+            endPointer(event.pointerId);
+            return;
+          }
           if (
             pointers.current.size === 1 &&
             !props.onTrace &&
@@ -964,28 +1031,25 @@ export default function GraphCanvas(props: Props) {
               event.clientX,
               event.clientY,
             );
-            let closest = "",
-              distance = 14;
-            for (const curve of sampled)
-              for (const segment of curve.segments)
+            const available = new Set((props.legendFunctions || functions).map(fn => fn.id));
+            const hits: { id: string; distance: number }[] = [];
+            for (const curve of sampled) {
+              if (!available.has(curve.fn.id)) continue;
+              let distance = 14;
+              for (const segment of curve.segments) {
                 for (let i = 1; i < segment.length; i++) {
-                  const d = segmentDistance(
-                    click,
-                    toScreen(segment[i - 1]),
-                    toScreen(segment[i]),
-                  );
-                  if (
-                    d < distance &&
-                    (props.legendFunctions || functions).some(
-                      (fn) => fn.id === curve.fn.id,
-                    )
-                  ) {
-                    distance = d;
-                    closest = curve.fn.id;
-                  }
+                  distance = Math.min(distance, segmentDistance(click, toScreen(segment[i - 1]), toScreen(segment[i])));
                 }
+              }
+              if (distance < 14) hits.push({ id: curve.fn.id, distance });
+            }
+            hits.sort((a, b) => a.distance - b.distance);
             const longPress = performance.now() - pressTime.current >= 450;
-            if (closest && !longPress) props.onSelect?.(closest);
+            if (hits.length && !longPress) {
+              const choices = hits.filter(hit => hit.distance - hits[0].distance <= 4);
+              props.onSelect?.(hits[0].id);
+              if (choices.length > 1) setCurveChoices(choices.map(choice => choice.id));
+            }
             else if (event.pointerType === "mouse" || longPress)
               onPoint(locate(click.x, click.y));
           }
@@ -995,6 +1059,8 @@ export default function GraphCanvas(props: Props) {
             event.currentTarget.releasePointerCapture(event.pointerId);
         }}
         onPointerCancel={(event) => {
+          regionStart.current = null;
+          setRegion(null);
           endPointer(event.pointerId);
           activeHandle.current = null;
         }}
@@ -1037,6 +1103,18 @@ export default function GraphCanvas(props: Props) {
           </span>
         </div>
       )}
+      {samplingHint && <small className="graph-sampling-hint" role="status">当前像素难以分辨局部变化，可以框选放大。</small>}
+      {region && <div aria-hidden="true" className="box-zoom-outline" style={{
+        left: Math.min(region.start.x, region.end.x), top: Math.min(region.start.y, region.end.y),
+        width: Math.abs(region.end.x - region.start.x), height: Math.abs(region.end.y - region.start.y),
+      }} />}
+      {curveChoices.length > 1 && <div className="curve-choice" aria-label="附近曲线">
+        {curveChoices.map(id => {
+          const fn = (props.legendFunctions || functions).find(item => item.id === id);
+          return fn && <button key={fn.id} type="button" onClick={() => { props.onSelect?.(id); setCurveChoices([]); }}>{fn.name}</button>;
+        })}
+        <button type="button" onClick={() => setCurveChoices([])}>关闭</button>
+      </div>}
       <div
         className="graph-legend"
         aria-label="图像函数目录"

@@ -1,3 +1,6 @@
+import { splitConstants } from "../services/expressionParser";
+import { formatNumber } from "../utils/formatMath";
+import { estimatePrincipalValue } from "../services/calculusEngine";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Pause,
@@ -39,6 +42,7 @@ import {
 import type { CalculusDecoration } from "../services/calculusDrawing";
 import {
   calculusWorkspaceKey,
+  calculusRevisionKey,
   loadCalculusWorkspace,
 } from "../services/calculusWorkspace";
 import { fitGraphViewport, fitSampledViewport } from "../utils/fitViewport";
@@ -52,8 +56,7 @@ const blue = "#3478c5",
   muted = "#99acb9";
 const noLines: { a: number; b: number; c: number }[] = [];
 const noPoints: GraphPoint[] = [];
-const fmt = (n: number) =>
-  Number.isFinite(n) ? Number(n.toPrecision(6)).toString() : "未定义";
+const fmt = (n: number) => formatNumber(n, 6);
 const rounded = (n: number) => Number(n.toPrecision(6));
 const derivativeName = (n: number) =>
   n === 0 ? "f" : n === 1 ? "f′" : n === 2 ? "f″" : `f⁽${n}⁾`;
@@ -121,6 +124,8 @@ export default function CalculusLab({
   onSave,
   onFullscreen,
   operationError,
+  canSave,
+  importedBounds,
 }: {
   current?: FunctionDefinition;
   mode: Exclude<WorkspaceMode, "graph">;
@@ -129,19 +134,21 @@ export default function CalculusLab({
   onSave: (fn: FunctionDefinition) => boolean;
   onFullscreen: () => void;
   operationError?: string;
+  canSave?: () => boolean;
+  importedBounds?: { lower: string; upper: string; definite: boolean };
 }) {
   const [restored] = useState(loadCalculusWorkspace);
   const [order, setOrder] = useState(Math.max(1, restored.order)),
     [degree, setDegree] = useState(restored.degree);
-  const [aText, setA] = useState(restored.aText),
-    [bText, setB] = useState(restored.bText),
+  const [aText, setA] = useState(importedBounds?.lower ?? restored.aText),
+    [bText, setB] = useState(importedBounds?.definite ? importedBounds.upper : restored.bText),
     [constantText, setConstant] = useState(restored.constantText),
     [breakText, setBreaks] = useState(restored.breakText);
   const [centerText, setCenter] = useState(restored.centerText),
     [tolerance, setTolerance] = useState(restored.tolerance),
     [queries, setQueries] = useState(restored.queries);
   const [point, setPoint] = useState(restored.x),
-    [definite, setDefinite] = useState(restored.definite),
+    [definite, setDefinite] = useState(importedBounds?.definite ?? restored.definite),
     [allOrders, setAllOrders] = useState(false);
   const [pointText, setPointText] = useState(String(restored.x)),
     [editingPoint, setEditingPoint] = useState(false);
@@ -149,6 +156,9 @@ export default function CalculusLab({
     [playing, setPlaying] = useState(false),
     [details, setDetails] = useState(false),
     [saved, setSaved] = useState("");
+  const [taylorDisplay, setTaylorDisplay] = useState<"both" | "source" | "polynomial" | "difference" | "ratio">("both");
+  const [stacked, setStacked] = useState(false);
+  const [derivativeCenter, setDerivativeCenter] = useState(0);
   const plotRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 800, height: 500 });
   useEffect(() => {
@@ -161,6 +171,9 @@ export default function CalculusLab({
     measure();
     return () => observer.disconnect();
   }, []);
+  const [storageRevision] = useState(() => { try { return localStorage.getItem(calculusRevisionKey); } catch { return null; } });
+  const canSaveRef = useRef(canSave);
+  canSaveRef.current = canSave;
   const stateRef = useRef({});
   stateRef.current = {
     mode,
@@ -179,6 +192,7 @@ export default function CalculusLab({
   useEffect(() => {
     const save = () => {
       try {
+        if (canSaveRef.current?.() === false || localStorage.getItem(calculusRevisionKey) !== storageRevision) return;
         localStorage.setItem(
           calculusWorkspaceKey,
           JSON.stringify(stateRef.current),
@@ -188,14 +202,17 @@ export default function CalculusLab({
       }
     };
     window.addEventListener("pagehide", save);
+    window.addEventListener("function-lab-flush-calculus", save);
     return () => {
       save();
       window.removeEventListener("pagehide", save);
+      window.removeEventListener("function-lab-flush-calculus", save);
     };
-  }, []);
+  }, [storageRevision]);
   useEffect(() => {
     const timer = setTimeout(() => {
       try {
+        if (canSaveRef.current?.() === false || localStorage.getItem(calculusRevisionKey) !== storageRevision) return;
         localStorage.setItem(
           calculusWorkspaceKey,
           JSON.stringify(stateRef.current),
@@ -218,6 +235,7 @@ export default function CalculusLab({
     queries,
     point,
     definite,
+    storageRevision,
   ]);
   useEffect(() => {
     if (!details) return;
@@ -261,8 +279,7 @@ export default function CalculusLab({
         tol: mode === "taylor" ? constantValue(tolerance) : 0.001,
         breaks:
           mode === "integral"
-            ? breakText
-                .split(/[,，;；\s]+/)
+            ? splitConstants(breakText, true)
                 .filter(Boolean)
                 .map((t) => constantValue(t))
             : [],
@@ -409,6 +426,18 @@ export default function CalculusLab({
         : undefined,
     [mode, source, f, config, definite, point],
   );
+  const geometricArea = useMemo(() => {
+    if (!details || mode !== "integral" || !source || config.error) return;
+    const end = definite ? config.b : point;
+    return integrate(x => Math.abs(f(x)), Math.min(config.a, end), Math.max(config.a, end), config.breaks);
+  }, [details, mode, source, f, config, definite, point]);
+  const [showPrincipalValue, setShowPrincipalValue] = useState(false);
+  const principalValue = useMemo(() => {
+    if (!showPrincipalValue || !details || mode !== "integral" || !source || config.error || !definite) return null;
+    const cuts = [...new Set(config.breaks)].filter(cut => cut > Math.min(config.a, config.b) && cut < Math.max(config.a, config.b));
+    if (cuts.length !== 1) return null;
+    return estimatePrincipalValue(f, config.a, config.b, cuts[0]);
+  }, [showPrincipalValue, details, mode, source, f, config, definite]);
   const agreement = useMemo(
     () =>
       taylor.value
@@ -434,6 +463,29 @@ export default function CalculusLab({
     derivatives.error ||
     taylor.error ||
     operationError;
+  const comparisonSegments = useMemo(() => {
+    if (mode !== "taylor" || !taylor.value || !["difference", "ratio"].includes(taylorDisplay)) return [];
+    const segments: GraphPoint[][] = [];
+    let current: GraphPoint[] = [];
+    let denominator = NaN;
+    for (let i = 0; i <= 700; i++) {
+      const x = range.min + (range.max - range.min) * i / 700;
+      const sourceValue = f(x), approx = taylor.value.evaluate(x);
+      const y = taylorDisplay === "ratio" ? sourceValue / approx : sourceValue - approx;
+      if (!Number.isFinite(y) || (taylorDisplay === "ratio" && Math.sign(approx) !== Math.sign(denominator))) {
+        if (current.length) segments.push(current);
+        current = [];
+      }
+      if (Number.isFinite(y)) current.push({ x, y });
+      denominator = approx;
+    }
+    if (current.length) segments.push(current);
+    return segments;
+  }, [mode, taylor.value, taylorDisplay, range, f]);
+  const visiblePlots = mode !== "taylor" || taylorDisplay === "both" ? plots :
+    taylorDisplay === "source" ? plots.slice(0, 1) :
+    taylorDisplay === "polynomial" ? plots.slice(1) : [];
+  const separatePlot = stacked && mode === "derivative" && axis === "x" && plots.length > 1;
   const decoration = useMemo<CalculusDecoration>(() => {
     const points: NonNullable<CalculusDecoration["probe"]>["points"] = [
       { y: f(point), color: blue },
@@ -487,9 +539,11 @@ export default function CalculusLab({
             }
           : undefined,
       band: mode === "taylor" ? (agreement ?? undefined) : undefined,
-      probe: { x: point, points },
+      probe: mode === "taylor" && ["difference", "ratio"].includes(taylorDisplay) ? undefined : { x: point, points },
     };
   }, [
+    comparisonSegments,
+    taylorDisplay,
     f,
     point,
     mode,
@@ -641,32 +695,32 @@ export default function CalculusLab({
         ...(mode === "taylor" ? { center: config.center } : {}),
       },
     });
-    if (success) setSaved("已加入函数列表，跟随原函数更新");
+    if (success) setSaved("已添加，随原函数更新");
   };
   let insight = "";
   if (mode === "derivative")
-    insight = `${derivativeName(order - 1)} 的切线斜率，对应 ${derivativeName(order)} 的函数值。${Number.isFinite(tangent) && Number.isFinite(nthValue) ? `此处两者都是 ${fmt(nthValue)}。` : "此处导数未定义，不绘制切线。"}`;
+    insight = `${Number.isFinite(tangent) && Number.isFinite(nthValue) ? `此处切线斜率 = ${fmt(nthValue)}。` : "此处导数未定义。"}`;
   if (mode === "taylor")
     insight = agreement
-      ? `浅绿区域内，当前采样误差 ≤ ${tolerance}。拖动 ${variable}₀ 换展开点，增加阶数观察贴合范围。`
-      : `增加阶数观察误差；展开点必须有相应阶导数。`;
+      ? `浅绿区采样误差 ≤ ${tolerance}。`
+      : `调整阶数，查看误差。`;
   if (mode === "integral" && relation) {
     const kind = relation.behavior.kind;
     insight =
       kind === "连续"
-        ? `拖动 a 改变积分起点。蓝色高度 f(${variable}) 等于绿色切线斜率 F′(${variable})。`
+        ? `此处 F′(${variable}) = f(${variable})。`
         : kind === "跳跃间断"
-          ? `跳跃点：F 的左右斜率分别为 ${fmt(relation.leftSlope)}、${fmt(relation.rightSlope)}，两者不同，F 在这里不可导。`
+          ? `跳跃点：左右斜率为 ${fmt(relation.leftSlope)}、${fmt(relation.rightSlope)}。F 不可导。`
           : kind === "可去间断"
-            ? `可去间断：单点函数值不改变积分。F′ 取两侧共同极限 ${fmt(relation.slope)}，不一定等于 f 在该点的值。`
+            ? `可去间断：F′ = 两侧极限 ≈ ${fmt(relation.slope)}。`
             : Number.isFinite(relation.slope)
-              ? `振荡间断：此例的积分函数在 0 处仍可导，F′(0)=0。`
-              : "此处有奇点或振荡。有限数值截断不能证明收敛；查看分析中的单侧截断结果。";
+              ? `振荡间断：此例 F′(0) = 0。`
+              : "此处有奇点或振荡。可查看截断过程。";
     if (total?.status === "unresolved")
       insight =
-        "当前区间未确认收敛，已隐藏积分值和面积阴影。可在「分析」查看分段结果。";
+        "未确认收敛。点「分析」查看分段。";
     else if (!Number.isFinite(relation.value))
-      insight = "从下限 a 到当前观察点的累积积分不可用，此处没有绿色切线。";
+      insight = "从下限到观察点的累积积分不可用。";
   }
   const relationLabel =
     relation && Number.isFinite(relation.value)
@@ -762,9 +816,10 @@ export default function CalculusLab({
           </button>
         </div>
       </div>
-      <div className="study-plot" ref={plotRef}>
+      <div className={`study-plot ${separatePlot ? "study-plot-stacked" : ""}`} ref={plotRef}>
+        <div className="study-layer">
         <GraphCanvas
-          functions={plots}
+          functions={separatePlot ? plots.slice(0, 1) : visiblePlots}
           hideSelection
           showCurveLabels={false}
           sampleCount={mode === "derivative" && order > 7 ? 350 : 700}
@@ -776,11 +831,20 @@ export default function CalculusLab({
           points={noPoints}
           onPoint={() => {}}
           referenceLines={noLines}
-          calculus={decoration}
+          calculus={separatePlot ? { curves: [], probe: { x: point, points: [{ y: sourceValue, color: blue, slope: source ? slope(source, point) : NaN }] } } : decoration}
           handles={handles}
           traceAxis={axis}
           onTrace={pan ? undefined : trace}
         />
+        </div>
+        {separatePlot && <div className="study-layer study-secondary" aria-label="导函数图">
+          <GraphCanvas functions={plots.slice(1)} hideSelection showCurveLabels={false} sampleCount={700}
+            viewport={{ ...viewport, cy: derivativeCenter }}
+            onViewportChange={next => { setDerivativeCenter(next.cy); onViewport({ ...viewport, cx: next.cx, scale: next.scale }); }}
+            grid axes ticks points={noPoints} referenceLines={noLines} onPoint={() => {}}
+            calculus={{ curves: [], probe: { x: point, points: [{ y: nthValue, color: orange }] } }}
+            onTrace={pan ? undefined : trace} />
+        </div>}
         <div className="study-legend">
           <span style={{ color: blue }}>f({variable})</span>
           {mode === "derivative" && order > 1 && (
@@ -830,6 +894,9 @@ export default function CalculusLab({
               <Ellipsis size={18} />
             </summary>
             <div className="study-view-options">
+              {mode === "derivative" && axis === "x" && <button type="button" aria-pressed={separatePlot} onClick={() => setStacked(!stacked)}>
+                {separatePlot ? "合并函数与导数图" : "上下对齐函数与导数图"}
+              </button>}
               <button
                 aria-label="放大研究图像"
                 onClick={() =>
@@ -1085,8 +1152,7 @@ export default function CalculusLab({
                       ))}
                   </div>
                   <p className="study-note">
-                    支持 1–12
-                    阶符号求导。定义域与逐阶可导条件随原函数保留；原函数在尖点不可导时，不会补出一条假导数。
+                    1–12 阶符号求导。保留原式的定义域限制。
                   </p>
                 </>
               )}
@@ -1110,15 +1176,22 @@ export default function CalculusLab({
                   </label>
                   <p>
                     F({variable}) = C + ∫ₐ{variable}{" "}
-                    f(t)dt。面积和积分函数共用同一个下限 a；上下限可输入
-                    ±∞。拖动图中的 a、b 圆点即可改变区间。
+                    f(t)dt。可输入 ±∞，也可在图上拖动端点。
                   </p>
+                  <dl className="integral-results">
+                    <dt>有向积分</dt>
+                    <dd>{total?.status === "stable" ? fmt(total.value) : "未确认"}</dd>
+                    <dt>几何面积</dt>
+                    <dd>{geometricArea?.status === "stable" ? fmt(geometricArea.value) : "未确认"}</dd>
+                    <dt>累积值</dt>
+                    <dd>{fmt(relation?.value ?? NaN)}</dd>
+                  </dl>
                   <div className="signed-area-key">
-                    <span>绿色 · 函数在轴上方</span>
-                    <span>橙色 · 函数在轴下方</span>
+                    <span>绿色 · f &gt; 0</span>
+                    <span>橙色 · f &lt; 0</span>
                   </div>
                   <p className="study-note">
-                    阴影按函数正负着色；上限小于下限时，积分方向反转。定积分区间保持固定，观察点仍可独立移动。
+                    上限小于下限时，积分变号。
                   </p>
                   <h4>
                     {total?.status === "stable"
@@ -1126,8 +1199,14 @@ export default function CalculusLab({
                       : "尚未确认收敛"}
                   </h4>
                   <p>
-                    数值稳定是截断与误差检验结果，不是一般函数的收敛证明。内部奇点左右分别检查；普通反常积分与柯西主值分开处理。
+                    截断数值稳定不能证明收敛。
                   </p>
+                  {definite && <details onToggle={e => setShowPrincipalValue(e.currentTarget.open)}>
+                    <summary>单独估计柯西主值</summary>
+                    {principalValue ? <p>对称截断的数值估计 {fmt(principalValue.value)}，末次 ε={fmt(principalValue.rows.at(-1)?.epsilon ?? NaN)}。</p>
+                      : <p>请输入有限端点，并用内点奇点分割。</p>}
+                    <small>主值与普通积分分开显示。</small>
+                  </details>}
                   {total && (
                     <>
                       <table>
@@ -1173,6 +1252,15 @@ export default function CalculusLab({
               )}
               {mode === "taylor" && (
                 <>
+                  <label className="drawer-field">图中比较
+                    <select aria-label="泰勒图像比较" value={taylorDisplay} onChange={e => setTaylorDisplay(e.target.value as typeof taylorDisplay)}>
+                      <option value="both">原式与近似式</option>
+                      <option value="source">仅原式</option>
+                      <option value="polynomial">仅近似式</option>
+                      <option value="difference">差值 f−T</option>
+                      <option value="ratio">比值 f/T</option>
+                    </select>
+                  </label>
                   <label className="drawer-field">
                     贴合容差
                     <input
@@ -1181,20 +1269,16 @@ export default function CalculusLab({
                       onChange={(e) => setTolerance(e.target.value)}
                     />
                   </label>
-                  <p>
-                    当前是 {degree} 阶多项式，
-                    {taylor.value?.coefficients.filter((c) => c !== 0).length ??
-                      0}{" "}
-                    个数值非零项（幂次 0 到 {degree}
-                    ，零系数项省略）。浅绿带显示从展开点向两侧、采样误差不超过容差的连续范围。
-                  </p>
+                  {taylor.value && <p>首个非零项阶数 {taylor.value.coefficients.findIndex(c => c !== 0) < 0
+                    ? "本阶内无" : taylor.value.coefficients.findIndex(c => c !== 0)}。
+                    当前点 f−T = {fmt(sourceValue - polynomialValue)}，f/T = {fmt(sourceValue / polynomialValue)}。</p>}
                   {agreement && (
                     <div className="agreement-range">
                       约 [{fmt(agreement.min)}, {fmt(agreement.max)}]
                     </div>
                   )}
                   <p className="study-note">
-                    这是当前视窗内的采样估计，不能证明整段误差上界，也不代表泰勒级数的收敛区间。离开收敛范围时，继续增加阶数也可能更差。
+                    贴合范围根据采样估计，不能确定收敛区间。
                   </p>
                   {taylor.value && (
                     <details>
@@ -1266,8 +1350,7 @@ export default function CalculusLab({
                       </tr>
                     </thead>
                     <tbody>
-                      {queries
-                        .split(/[,，;；\s]+/)
+                      {splitConstants(queries, true)
                         .filter(Boolean)
                         .slice(0, 30)
                         .map((text, i) => {

@@ -14,6 +14,76 @@ export type MathInputAction =
         | "nextSlot"
         | "clear";
     };
+
+export function formulaSlots(source: string) {
+  const slots: { start: number; end: number; label: string }[] = [];
+  const groups = new Map<number, number>();
+  const openings: number[] = [];
+  for (let index = 0; index < source.length; index++) {
+    if (source[index] === "(" || source[index] === "[") openings.push(index);
+    if (source[index] === ")" || source[index] === "]") {
+      const opening = openings.pop();
+      if (opening !== undefined) groups.set(opening, index);
+    }
+  }
+  const atom = (index: number, direction: 1 | -1) => {
+    while (/\s/.test(source[index] ?? "")) index += direction;
+    if (direction === 1 && groups.has(index))
+      return { start: index + 1, end: groups.get(index)! };
+    if (direction === -1) {
+      for (const [opening, closing] of groups)
+        if (closing === index) return { start: opening + 1, end: closing };
+    }
+    if (direction === 1) {
+      const length =
+        source.slice(index).match(/^-?(?:\d+(?:\.\d+)?|[A-Za-zπ]+)/)?.[0]
+          .length ?? 0;
+      return { start: index, end: index + length };
+    }
+    const length =
+      source.slice(0, index + 1).match(/(?:\d+(?:\.\d+)?|[A-Za-zπ]+)$/)?.[0]
+        .length ?? 0;
+    return { start: index + 1 - length, end: index + 1 };
+  };
+  const numerator = (index: number): { start: number; end: number } => {
+    while (/\s/.test(source[index] ?? "")) index--;
+    const term = atom(index, -1);
+    const opening = term.start - 1;
+    const callable =
+      groups.get(opening) === index
+        ? source.slice(0, opening).match(/[A-Za-z][A-Za-z0-9_]*\s*$/)?.[0]
+        : undefined;
+    if (callable) return { start: opening - callable.length, end: index + 1 };
+    const prefix = source.slice(
+      0,
+      groups.get(opening) === index ? opening : term.start,
+    );
+    if (/\^\s*$/.test(prefix)) {
+      const base = numerator(prefix.lastIndexOf("^") - 1);
+      return { start: base.start, end: index + 1 };
+    }
+    return term;
+  };
+  for (let index = 0; index < source.length; index++) {
+    const char = source[index];
+    if (char === "/") {
+      slots.push(
+        { ...numerator(index - 1), label: "分子" },
+        { ...atom(index + 1, 1), label: "分母" },
+      );
+    } else if (char === "^")
+      slots.push({ ...atom(index + 1, 1), label: "指数" });
+    else if (
+      source.startsWith("sqrt", index) &&
+      !/[A-Za-z]/.test(source[index - 1] ?? "")
+    )
+      slots.push({ ...atom(index + 4, 1), label: "根号内" });
+  }
+  return slots.filter(
+    (slot) =>
+      slot.end > slot.start && source.slice(slot.start, slot.end).trim(),
+  );
+}
 export function editMathInput(
   text: string,
   start: number,

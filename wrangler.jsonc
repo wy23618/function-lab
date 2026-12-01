@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "function-lab",
+  "main": "worker.ts",
   "compatibility_date": "2026-10-15",
   "workers_dev": true,
   "routes": [
@@ -8,6 +9,11 @@
   ],
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
-  }
+    "not_found_handling": "single-page-application",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/ocr/formula"]
+  },
+  "ratelimits": [
+    { "name": "OCR_RATE_LIMIT", "namespace_id": "112901", "simple": { "limit": 6, "period": 60 } }
+  ]
 }

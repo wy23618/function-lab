@@ -707,7 +707,6 @@ kbd {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
-.graph-settings,
 footer {
   display: none;
 }
@@ -3595,4 +3594,166 @@ footer {
   .study-gesture { font-size: 10px; }
   .composer-shortcuts button { font-size: 12px; min-height: 34px; color: #526759; }
   .study-readout > div > span, .study-readout .readout-link { font-size: 11px; }
+}
+.portrait-editor-toggle {
+  display: none;
+}
+.formula-slots {
+  display: flex;
+  overflow-x: auto;
+  gap: 4px;
+  padding-block: 3px;
+  flex: 0 0 auto;
+  overscroll-behavior-x: contain;
+}
+.formula-slots button {
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  font-size: 11px;
+  border: 1px solid #dfe2e6;
+  border-radius: 4px;
+}
+.formula-slots button[aria-pressed="true"] {
+  border-color: #54899a;
+  background: #e9f4f6;
+}
+.formula-slots span {
+  display: inline-block;
+  max-width: 13ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 1000px) and (orientation: portrait) {
+  .app-shell:not(.manual-landscape) .portrait-editor-toggle {
+    display: block;
+    text-align: start;
+    min-height: 30px;
+    flex-shrink: 0;
+  }
+  .app-shell:not(.manual-landscape) .editor-collapsed > :not(.portrait-editor-toggle),
+  .math-keyboard-open .portrait-editor-toggle {
+    display: none;
+  }
+  .formula-slots button { min-height: 28px; }
+}
+.piecewise-builder .piecewise-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: end;
+}
+.piecewise-row input { width: 100%; }
+.piecewise-row button { min-height: 30px; }
+.point-observation {
+  position: absolute;
+  z-index: 4;
+  bottom: 8px;
+  left: 8px;
+  max-width: calc(100% - 66px);
+  padding: 6px 9px;
+  border: 1px solid #dfe2e6;
+  border-radius: 6px;
+  background: #fffffff2;
+  font-size: 12px;
+}
+.point-observation input { width: 6em; margin: 0 4px; }
+.point-observation button { padding: 2px 4px; }
+.point-observation dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 1px 8px;
+  margin: 4px 0 0;
+}
+.point-observation dd { margin: 0; }
+.photo-toggle {
+  white-space: nowrap;
+  min-height: 34px;
+  font-size: 11px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+
+/* Keep compact tools expandable without clipping their controls. */
+.point-strip:has(details[open]) { max-height: 220px; }
+.point-strip details { flex: 0 0 auto; }
+.point-strip details[open] { min-width: 220px; }
+.point-strip details label { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.point-strip details input { width: 145px; }
+.parameter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.parameter-row > span { font-size: 12px; }
+.parameter-row > input[type="range"] { flex: 1 1 70px; }
+.parameter-row > input[type="text"] { width: 75px; min-width: 0; }
+.parameter-row > details { flex-basis: 100%; }
+.parameter-row details input { width: 90px; }
+.value-table { flex-shrink: 0; padding: 5px 10px; max-height: 240px; overflow: auto; border-top: 1px solid var(--border); font-size: 12px; }
+.value-table label { display: inline-flex; align-items: center; gap: 4px; margin: 4px; }
+.value-table textarea { max-width: 220px; }
+.value-table th, .value-table td { padding: 3px 10px; text-align: right; }
+.value-table button { padding: 4px 8px; }
+
+.curve-choice { position: absolute; z-index: 5; left: 8px; bottom: 8px; display: flex; flex-wrap: wrap; gap: 5px; background: white; padding: 5px; border: 1px solid var(--border); }
+.box-zoom-outline { position: absolute; border: 1px solid #226fb3; background: #226fb322; pointer-events: none; }
+
+.graph-sampling-hint { position: absolute; inset: auto auto 5px 6px; background: #fffce8; color: #594b19; border-radius: 3px; padding: 3px 6px; pointer-events: none; }
+
+.study-layer { position: absolute; inset: 0; }
+.study-plot-stacked .study-layer { bottom: 50%; }
+.study-plot-stacked .study-layer.study-secondary { top: 50%; bottom: 0; border-top: 1px solid var(--border); }
+.workspace-save-warning { position: absolute; z-index: 20; top: 100%; right: 10px; max-width: min(460px, 90vw); padding: 6px 8px; background: #fff7dd; border: 1px solid #dfc477; }
+.math-formula [data-formula-part] { cursor: text; } .math-formula [data-formula-part]:hover, .math-formula [data-formula-part]:focus-visible { background: #e9f4f6; outline: 1px solid #54899a; }
+
+.limit-study { flex: 1; min-height: 0; overflow: auto; padding: 8px; }
+.limit-study header, .limit-controls, .limit-probe, .limit-panel-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.limit-study header { justify-content: space-between; }
+.limit-controls, .limit-probe { margin-block: 6px; }
+.limit-controls label { display: inline-flex; align-items: center; gap: 4px; }
+.limit-controls input { width: 5em; }
+.limit-probe label { display: inline-flex; gap: 4px; align-items: center; }
+.limit-panel { border-top: 1px solid var(--border); padding: 3px 0; min-width: 0; }
+.limit-panel-head output { margin-inline-start: auto; }
+.limit-chart { position: relative; height: 126px; }
+.limit-scope .math-formula { margin-inline-end: 8px; }
+.limit-trends dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 8px; }
+.limit-trends dd { margin: 0; }
+
+.composer-symbols { position: relative; }
+.composer-symbols > summary { cursor: pointer; padding: 4px; white-space: nowrap; }
+.composer-symbol-menu { display: flex; flex-wrap: wrap; gap: 3px; }
+.plane-study { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.plane-study-controls { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 6px; max-height: 38%; overflow: auto; }
+.plane-study-controls input:not([type="range"]) { width: 7em; }
+.plane-study-canvas { flex: 1; min-height: 120px; position: relative; }
+
+/* Keep the active task legible without adding controls. */
+.limit-study header { padding: 5px 3px 7px; border-bottom: 1px solid var(--border); }
+.limit-study header > strong { font-size: 1rem; }
+.limit-controls { gap: 7px; padding: 4px 2px; }
+.limit-study button, .limit-study select { min-height: 34px; }
+.limit-panel-head output { font-variant-numeric: tabular-nums; }
+.limit-study .limit-next:not(:disabled) { color: #fff; background: #17694f; border-color: #17694f; }
+.limit-study .limit-next:not(:disabled):hover { background: #12573f; }
+@media (pointer: coarse) {
+  .limit-study button, .limit-study select { min-height: 40px; }
+}
+
+.limit-panel-head { min-height: 24px; }
+.limit-chart-tools { display: flex; align-items: center; gap: 2px; }
+.limit-study .limit-chart-tools button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+@media (pointer: coarse) {
+  .limit-study .limit-chart-tools button { width: 40px; min-height: 36px; }
+}
+@media (min-width: 780px) and (max-height: 700px) {
+  .limit-study .limit-chart { height: clamp(65px, calc((100dvh - 391px) / 3), 126px); }
 }

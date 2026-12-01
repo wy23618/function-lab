@@ -1,5 +1,5 @@
 import type { FunctionDefinition } from "../types/function";
-export type AxisLabelMode = "auto" | "numeric" | "pi";
+export type AxisLabelMode = "auto" | "numeric" | "pi" | "pi-x";
 export type PiStep = { step: number; numerator: number; denominator: number };
 export function piTickStep(scale: number): PiStep {
   const target = Math.max(70 / scale, scale < 100 ? Math.PI : 0);
@@ -46,6 +46,7 @@ export function piAxisUsage(
   mode: AxisLabelMode,
 ): { x: boolean; y: boolean } {
   if (mode === "pi") return { x: true, y: true };
+  if (mode === "pi-x") return { x: true, y: false };
   if (mode === "numeric") return { x: false, y: false };
   const visited = new Set<FunctionDefinition>();
   let x = false,

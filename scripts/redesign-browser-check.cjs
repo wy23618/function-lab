@@ -35,6 +35,7 @@ const url = process.env.LAB_URL || "http://127.0.0.1:5173/";
   assert.ok(style.font >= 18);
   assert.equal(style.bg, "rgba(0, 0, 0, 0)");
   await page.screenshot({ path: ".runtime/redesign-desktop.png" });
+  await page.getByRole("button", { name: "更多", exact: true }).click();
   await page.getByRole("button", { name: "对称", exact: true }).click();
   assert.equal(await page.locator(".right-panel").count(), 0);
   await page.getByRole("button", { name: "Y 轴", exact: true }).click();
@@ -44,6 +45,7 @@ const url = process.env.LAB_URL || "http://127.0.0.1:5173/";
   const data = await store();
   const f = data[0];
   await page.getByLabel("正在操作的函数").selectOption(f.id);
+  await page.getByRole("button", { name: "更多", exact: true }).click();
   await page.getByRole("button", { name: "复合", exact: true }).click();
   assert.match(
     await page.getByLabel("复合的内函数").locator("option:checked").innerText(),
@@ -129,6 +131,7 @@ const url = process.env.LAB_URL || "http://127.0.0.1:5173/";
     await p.getByLabel("横向平移 滑块", { exact: true }).fill("2");
     assert.equal(await p.locator(".function-item").count(), 3);
     await p.getByRole("button", { name: "添加为新函数", exact: true }).click();
+    await p.getByRole("button", { name: "更多", exact: true }).click();
     await p.getByRole("button", { name: "复合", exact: true }).click();
     await p.locator(".action-save").waitFor({ state: "visible" });
     const saveBounds = await p.locator(".action-save").boundingBox();
@@ -181,8 +184,7 @@ const url = process.env.LAB_URL || "http://127.0.0.1:5173/";
     );
     assert.equal(await p.locator(".curve-label").count(), 0);
     await p.mouse.up();
-    await p.waitForTimeout(500);
-    assert.ok((await p.locator(".curve-label").count()) > 0);
+    await p.locator(".curve-label").first().waitFor({ timeout: 5000 });
     assert.ok(
       await p.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth + 1,
@@ -209,6 +211,7 @@ const url = process.env.LAB_URL || "http://127.0.0.1:5173/";
     .locator(".curve-label")
     .first()
     .waitFor({ state: "visible", timeout: 8000 });
+  await rotated.getByRole("button", { name: "更多", exact: true }).click();
   await rotated.getByRole("button", { name: "复合", exact: true }).click();
   await rotated.locator(".action-save").waitFor({ state: "visible" });
   await rotated.screenshot({ path: ".runtime/redesign-manual-landscape.png" });

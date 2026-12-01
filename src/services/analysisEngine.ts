@@ -1,5 +1,7 @@
+import { expressionBreaks } from "./expressionBreaks";
 import { canonicalExpression } from "./functionContext";
 import { estimateSlope } from "./numericalDerivative";
+import { unwrapParentheses } from "./piecewise";
 import type { FunctionDefinition, GraphPoint } from "../types/function";
 import { evaluateFunction } from "./functionSampler";
 import { derivative, parse, simplify } from "mathjs";
@@ -10,6 +12,8 @@ function zeros(
   evaluate: (x: number) => number,
   min: number,
   max: number,
+  cuts: number[] = [],
+  near: GraphPoint[] = [],
 ): GraphPoint[] {
   if (!Number.isFinite(min) || !Number.isFinite(max) || min >= max) return [];
   const probes = Array.from({ length: 19 }, (_, i) =>
@@ -24,64 +28,102 @@ function zeros(
   const count = 2400,
     step = (max - min) / count;
   const add = (x: number) => {
-    const y = evaluate(x);
     if (
-      y === 0 &&
-      (evaluate(x - step / 100) === 0 || evaluate(x + step / 100) === 0)
-    )
-      return;
-    if (
-      Number.isFinite(y) &&
-      Math.abs(y) < 1e-7 &&
-      !result.some((p) => Math.abs(p.x - x) < 1e-5)
+      !result.some(
+        (p) =>
+          Math.abs(p.x - x) <= 32 * Number.EPSILON * Math.max(1, Math.abs(x)),
+      )
     )
       result.push({ x, y: 0 });
   };
-  let px = min,
-    py = evaluate(min);
+  for (const cut of cuts) {
+    if (cut < min || cut > max || evaluate(cut) !== 0) continue;
+    if (evaluate(cut - step / 100) !== 0 && evaluate(cut + step / 100) !== 0)
+      add(cut);
+  }
+  const bracket = (left: number, right: number, fl: number, fr: number) => {
+    if (
+      !Number.isFinite(fl) ||
+      !Number.isFinite(fr) ||
+      Math.sign(fl) === Math.sign(fr)
+    )
+      return;
+    if (cuts.some((cut) => cut > left && cut < right)) return;
+    let lo = left,
+      hi = right,
+      a = fl,
+      b = fr;
+    for (let j = 0; j < 80; j++) {
+      const mid = (lo + hi) / 2;
+      if (mid === lo || mid === hi) break;
+      const v = evaluate(mid);
+      if (!Number.isFinite(v)) return;
+      if (v === 0) {
+        add(mid);
+        return;
+      }
+      if (Math.sign(v) === Math.sign(a)) {
+        lo = mid;
+        a = v;
+      } else {
+        hi = mid;
+        b = v;
+      }
+    }
+    // A genuine continuous crossing approaches zero; a pole does not.
+    const best = Math.abs(a) < Math.abs(b) ? lo : hi;
+    if (
+      Math.min(Math.abs(a), Math.abs(b)) <
+      Math.max(Math.abs(fl), Math.abs(fr)) * 1e-6
+    )
+      add(best);
+  };
+  let before = evaluate(min),
+    previous = before;
+  if (before === 0 && evaluate(min + step / 100) !== 0) add(min);
   for (let i = 1; i <= count; i++) {
     const x = min + i * step,
+      px = x - step,
       y = evaluate(x);
-    if (
-      Math.abs(py) < 1e-9 &&
-      !(py === 0 && y === 0 && evaluate(px - step) === 0)
-    )
-      add(px);
-    if (Number.isFinite(py) && Number.isFinite(y) && py * y < 0) {
-      let lo = px,
-        hi = x,
-        flo = py;
-      for (let j = 0; j < 55; j++) {
-        const mid = (lo + hi) / 2,
-          fm = evaluate(mid);
-        if (!Number.isFinite(fm)) break;
-        if (flo * fm <= 0) hi = mid;
-        else {
-          lo = mid;
-          flo = fm;
-        }
-      }
-      add((lo + hi) / 2);
-    }
-    // Even-multiplicity zeros do not change sign: minimize |f| around local minima.
-    if (i > 1 && Number.isFinite(y) && Number.isFinite(py)) {
-      const left = evaluate(px - step);
-      if (Math.abs(py) < Math.abs(left) && Math.abs(py) < Math.abs(y)) {
+    if (y === 0 && previous !== 0 && evaluate(x + step / 100) !== 0) add(x);
+    if (previous !== 0 && y !== 0) bracket(px, x, previous, y);
+    if (i > 1 && [before, previous, y].every(Number.isFinite)) {
+      // Locate signed extrema, not minima of |f|: a shallow negative minimum
+      // can hide two crossings inside a single sampling cell.
+      const minimum = previous < before && previous < y;
+      const maximum = previous > before && previous > y;
+      if (
+        (minimum || maximum) &&
+        !cuts.some((cut) => cut >= px - step && cut <= x)
+      ) {
         let lo = px - step,
           hi = x;
-        for (let j = 0; j < 45; j++) {
+        for (let j = 0; j < 80; j++) {
           const a = lo + (hi - lo) / 3,
             b = hi - (hi - lo) / 3;
-          if (Math.abs(evaluate(a)) < Math.abs(evaluate(b))) hi = b;
+          if (a === lo || b === hi || a === b) break;
+          if (evaluate(a) < evaluate(b) === minimum) hi = b;
           else lo = a;
         }
-        add((lo + hi) / 2);
+        const center = (lo + hi) / 2,
+          value = evaluate(center);
+        if (value === 0) add(center);
+        else if (Number.isFinite(value)) {
+          if (
+            Math.sign(value) === Math.sign(before) &&
+            Math.sign(value) === Math.sign(y) &&
+            Math.abs(value) <= 0.1 * Math.min(Math.abs(before), Math.abs(y))
+          ) {
+            near.push({ x: center, y: value });
+          }
+          bracket(px - step, center, before, value);
+          bracket(center, x, value, y);
+        }
       }
     }
-    px = x;
-    py = y;
+    before = previous;
+    previous = y;
   }
-  add(max);
   return result.sort((a, b) => a.x - b.x);
 }
 export function roots(
@@ -89,7 +131,18 @@ export function roots(
   min: number,
   max: number,
 ): GraphPoint[] {
-  return zeros((x) => evaluateFunction(fn, x), min, max);
+  return rootSearch(fn, min, max).points;
+}
+export function rootSearch(fn: FunctionDefinition, min: number, max: number) {
+  const nearby: GraphPoint[] = [];
+  const points = zeros(
+    (x) => evaluateFunction(fn, x),
+    min,
+    max,
+    expressionBreaks(fn),
+    nearby,
+  );
+  return { points, nearby };
 }
 export function coincidentFunctions(
   a: FunctionDefinition,
@@ -111,19 +164,31 @@ export function intersections(
   min: number,
   max: number,
 ): GraphPoint[] {
-  if (coincidentFunctions(a, b)) return [];
-  return zeros(
+  return intersectionSearch(a, b, min, max).points;
+}
+export function intersectionSearch(
+  a: FunctionDefinition,
+  b: FunctionDefinition,
+  min: number,
+  max: number,
+) {
+  const nearby: GraphPoint[] = [];
+  if (coincidentFunctions(a, b)) return { points: [], nearby };
+  const points = zeros(
     (x) => evaluateFunction(a, x) - evaluateFunction(b, x),
     min,
     max,
+    [...expressionBreaks(a), ...expressionBreaks(b)],
+    nearby,
   ).map((p) => ({ x: p.x, y: evaluateFunction(a, p.x) }));
+  return { points, nearby };
 }
 export function derivativeExpression(fn: FunctionDefinition): string {
   if (fn.kind !== "function") throw new Error("关系不能直接求显函数导数。");
   try {
     const variable = fn.variable ?? "x";
     const differentiate = (node: MathNode): MathNode => {
-      const n = node as MathNode & {
+      const n = unwrapParentheses(node) as MathNode & {
         condition?: MathNode;
         trueExpr?: MathNode;
         falseExpr?: MathNode;
@@ -137,7 +202,8 @@ export function derivativeExpression(fn: FunctionDefinition): string {
         return parse(
           `(${n.condition.toString()}) ? (${differentiate(n.trueExpr).toString()}) : (${differentiate(n.falseExpr).toString()})`,
         );
-      return derivative(node, variable);
+      if (n.toString().replace(/\s/g, "") === "0/0") return n;
+      return derivative(n, variable);
     };
     const expression = differentiate(
       parse(canonicalExpression(fn, 0, false, variable)),

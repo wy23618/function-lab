@@ -42,6 +42,7 @@ Windows 用户也可先运行 `npm run build`，再双击 `启动函数实验室
 npm run check          # 数学/回归测试、ESLint、TypeScript 和生产构建
 npm run test:browser   # 启动开发服务后，验收桌面与触屏交互
 npm run test:calculus  # 微积分、泰勒与触屏拖动专项验收
+npm run test:formula-client # 固定识别样例、语义校验及桌面/触屏拍照流程
 npm run build
 npm run preview
 ```

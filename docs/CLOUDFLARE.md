@@ -9,13 +9,21 @@
 
 ## 发布
 
+2026-11-30：正式域名发布拍照对照预览、LaTeX 粘贴、公式局部编辑、分段编辑和点值观察（Worker 版本 `98edb88e-3e38-442e-b55b-a78d7608b4b0`）。国内备用入口的拍照请求也由正式 Worker 处理。
+
+2026-11-30：正式域名发布公式导入与本地公式库（Worker 版本 `51ed3200-e1f9-4c93-83d4-14c4cc5c6ce5`），识别模型继续使用 DeepSeek。
+
+2026-11-29：正式域名的拍照识别使用 DeepSeek `deepseek-flash`（Worker 版本 `febe0b2c-ea07-4626-8125-c52e66789bba`）。网页把裁剪选区发给同源的 `POST /api/ocr/formula`，Worker 调用 DeepSeek 官方看图接口。DeepSeek 按用量计费，密钥通过 `npx wrangler secret put DEEPSEEK_API_KEY` 存在 Worker 加密配置中。上传上限 2 MiB，每个 IP 在单个 Cloudflare 节点约每分钟可调用 6 次。
+
+拍照识别统一使用 DeepSeek。Vite 本地模式转发到正式 Worker，请求按同一 DeepSeek 账户计费。早期试用的 PaddleOCR 通过临时 Cloudflare Tunnel 连接本机 8765 端口，仅作历史记录。
+
 ```sh
 npm ci
 npm run check
 npm run deploy
 ```
 
-使用 Workers Static Assets，从 `dist/` 发布，不需要 D1、KV、R2、外部 API 或 `.env`。应用在 `/` 下运行，Vite 默认 base 适用，不沿用历史服务器的 `/function-lab/` 子路径。
+网页使用 Workers Static Assets，从 `dist/` 发布，识别接口由同一 Worker 转发。应用在 `/` 下运行，Vite 默认 base 适用。
 
 ## 域名
 

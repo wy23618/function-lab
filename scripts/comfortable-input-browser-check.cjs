@@ -33,6 +33,7 @@ const url = process.env.LAB_URL || "http://127.0.0.1:5173/";
       const [f, g, h] = await store();
       const inner = page.getByLabel("复合的内函数", { exact: true });
       const outer = page.getByLabel("复合的外函数", { exact: true });
+      await button("更多").click();
       await button("复合").click();
       await inner.selectOption(f.id);
       assert.match(

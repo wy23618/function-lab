@@ -1,4 +1,4 @@
-import { ConstantNode, FunctionNode, parse, SymbolNode } from "mathjs";
+import { ConstantNode, divide, FunctionNode, parse, SymbolNode } from "mathjs";
 import type { MathNode, OperatorNode, ParenthesisNode } from "mathjs";
 import { ALL_DOMAIN } from "../types/function";
 import type { Domain } from "../types/function";
@@ -18,6 +18,7 @@ const allowedFunctions = new Set([
   "exp",
   "log",
   "sqrt",
+  "nthRoot",
   "abs",
   "floor",
   "ceil",
@@ -219,6 +220,8 @@ export function normalizeExpression(
     .trim()
     .replace(declaration, "")
     .replace(/^y\s*=\s*/i, "")
+    .replace(/\[/g, "(")
+    .replace(/\]/g, ")")
     .replace(/[πΠ]/g, "pi")
     .replace(/[−–]/g, "-")
     .replace(/[×·]/g, "*")
@@ -331,7 +334,7 @@ function validate(node: MathNode, context: ExpressionContext): void {
       if (
         count < 1 ||
         (!["min", "max"].includes(name) &&
-          count > (["log", "round", "floor", "ceil"].includes(name) ? 2 : 1))
+        count > (["log", "round", "floor", "ceil", "nthRoot"].includes(name) ? 2 : 1))
       )
         throw new Error(`函数 ${name} 的参数个数不正确。`);
     } else if (
@@ -473,6 +476,23 @@ function oddDenominatorFraction(
 }
 
 const realPowerSymbol = "__realOddDenominatorPower";
+const guardedDivisionSymbol = "__guardedDivision";
+
+function guardedDivision(numerator: number, denominator: number) {
+  if (denominator === 0 || (typeof denominator === "number" && !Number.isFinite(denominator)))
+    throw new Error("分母没有有效值");
+  return divide(numerator, denominator);
+}
+
+function guardDivisions(node: MathNode): MathNode {
+  return node.transform(child => {
+    if (child.type !== "OperatorNode") return child;
+    const { op, args } = child as OperatorNode;
+    return op === "/" && args.length === 2
+      ? new FunctionNode(new SymbolNode(guardedDivisionSymbol), args.map(guardDivisions))
+      : child;
+  });
+}
 
 function realOddDenominatorPower(
   base: unknown,
@@ -524,14 +544,20 @@ export function compileExpression(
   }
   const node = parseExpression(normalized);
   validate(node, actual);
-  const compiled = realPowers(node).compile();
+  const stableSineRemainder = normalized.replace(/\s+/g, "") === `(${variable}-sin(${variable}))/${variable}^3`;
+  const compiled = guardDivisions(realPowers(node)).compile();
   return (x: number): number => {
     if (!Number.isFinite(x)) return NaN;
+    if (stableSineRemainder && x !== 0 && Math.abs(x) < 0.05) {
+      const square = x * x;
+      return 1 / 6 + square * (-1 / 120 + square * (1 / 5040 - square / 362880));
+    }
     try {
       const result: unknown = compiled.evaluate({
         ...actual.parameters,
         ...(context?.functions ?? {}),
         [realPowerSymbol]: realOddDenominatorPower,
+        [guardedDivisionSymbol]: guardedDivision,
         [variable]: x,
       });
       return typeof result === "number" && Number.isFinite(result)
@@ -543,12 +569,60 @@ export function compileExpression(
   };
 }
 
+// These operations preserve smoothness everywhere on the real line.
+export function isSmoothExpression(node: MathNode): boolean {
+  if (node.type === "SymbolNode" || node.type === "ConstantNode") return true;
+  if (node.type === "ParenthesisNode") return isSmoothExpression((node as import("mathjs").ParenthesisNode).content);
+  if (node.type === "FunctionNode") {
+    const call = node as import("mathjs").FunctionNode;
+    return ["sin", "cos", "sinh", "cosh", "exp"].includes(call.fn.name) && call.args.every(isSmoothExpression);
+  }
+  if (node.type !== "OperatorNode") return false;
+  const { op, args } = node as OperatorNode;
+  if (["+", "-", "*"].includes(op)) return args.every(isSmoothExpression);
+  if (op !== "^" || args[1].type !== "ConstantNode") return false;
+  const exponent = (args[1] as import("mathjs").ConstantNode).value;
+  return typeof exponent === "number" && Number.isSafeInteger(exponent) && exponent >= 0 &&
+    isSmoothExpression(args[0]);
+}
+
 export function domainContains(domain: Domain, x: number): boolean {
   return (
     Number.isFinite(x) &&
     (domain.minInclusive ? x >= domain.min : x > domain.min) &&
     (domain.maxInclusive ? x <= domain.max : x < domain.max)
   );
+}
+
+export function splitConstants(text: string, acceptWhitespaceList = false): string[] {
+  const normalized = normalizeMathCharacters(text);
+  if (acceptWhitespaceList && /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:\s+[+-]?(?:\d+(?:\.\d*)?|\.\d+))+\s*$/.test(normalized))
+    return normalized.trim().split(/\s+/);
+  const items: string[] = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < normalized.length; i++) {
+    const char = normalized[i];
+    if (char === "(" || char === "[") depth++;
+    if (char === ")" || char === "]") depth--;
+    if (depth === 0 && /[,，;；\n]/.test(char)) {
+      items.push(normalized.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  items.push(normalized.slice(start).trim());
+  return items;
+}
+
+export function parseFiniteConstant(input: string): number {
+  const normalized = normalizeExpression(input);
+  const node = parseExpression(normalized);
+  validate(node, { variable: "x" });
+  let hasVariable = false;
+  node.traverse((child, path) => { if (child.type === "SymbolNode" && child.toString() === "x" && path !== "fn") hasVariable = true; });
+  if (hasVariable) throw new Error("请输入有限常量。");
+  const value = compileExpression(normalized, { variable: "x" })(0);
+  if (!Number.isFinite(value)) throw new Error("请输入有限常量。");
+  return value;
 }
 
 export function parseDomain(input: string, variable = "x"): Domain {
@@ -562,28 +636,19 @@ export function parseDomain(input: string, variable = "x"): Domain {
   const bound = (value: string): number => {
     if (/^(\+?∞|\+?inf(?:inity)?)$/i.test(value)) return Infinity;
     if (/^(-∞|-inf(?:inity)?)$/i.test(value)) return -Infinity;
-    const normalized = normalizeExpression(value);
-    const endpoint = prepareExpression(normalized);
-    if (
-      endpoint.variable !== "x" ||
-      /\bx\b/.test(normalized) ||
-      Object.keys(endpoint.parameters).length
-    )
-      throw new Error("定义域端点必须是常数");
-    const result = compileExpression(normalized)(0);
-    if (!Number.isFinite(result)) throw new Error("定义域端点无效");
-    return result;
+    try { return parseFiniteConstant(value); }
+    catch { throw new Error("定义域端点必须是有效常数。"); }
   };
   let min = -Infinity,
     max = Infinity,
     minInclusive = false,
     maxInclusive = false;
-  const match = raw.match(/^([[(])([^,，]+)[,，]([^,，]+)([\])])$/);
-  if (match) {
-    min = bound(match[2]);
-    max = bound(match[3]);
-    minInclusive = match[1] === "[";
-    maxInclusive = match[4] === "]";
+  const interval = /^[[(]/.test(raw) && /[\])]$/.test(raw) ? splitConstants(raw.slice(1, -1)) : [];
+  if (interval.length === 2) {
+    min = bound(interval[0]);
+    max = bound(interval[1]);
+    minInclusive = raw.startsWith("[");
+    maxInclusive = raw.endsWith("]");
   } else {
     const parts = raw.split(/(<=|>=|<|>)/);
     if (

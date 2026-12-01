@@ -12,17 +12,23 @@
     "check": "npm test && npm run lint && npm run build",
     "test:browser": "node scripts/redesign-browser-check.cjs && node scripts/interaction-browser-check.cjs && node scripts/workbench-browser-check.cjs && node scripts/sidebar-browser-check.cjs && node scripts/comfortable-input-browser-check.cjs && node scripts/viewport-browser-check.cjs",
     "deploy": "npm run build && wrangler deploy",
-    "test:calculus": "node scripts/calculus-browser-check.cjs"
+    "test:project-roundtrip": "node scripts/project-roundtrip-browser-check.cjs",
+    "test:integral-import": "node scripts/integral-import-browser-check.cjs",
+    "test:calculus": "node scripts/calculus-browser-check.cjs",
+    "test:formula-client": "node scripts/formula-client-browser-check.cjs"
   },
   "dependencies": {
+    "katex": "^0.19.1",
     "lucide-react": "^0.468.0",
     "mathjs": "^15.0.0",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "react-image-crop": "^11.1.2"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
     "@playwright/test": "^1.56.0",
+    "@types/katex": "^0.16.8",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.0.0",

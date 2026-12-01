@@ -8,6 +8,7 @@ export interface GraphPoint {
   x: number;
   y: number;
   label?: string;
+  origin?: "manual" | "root" | "intersection";
 }
 export interface TransformOperation {
   label: string;
@@ -21,6 +22,7 @@ export interface FunctionDefinition {
   name: string;
   originalExpression: string;
   currentExpression: string;
+  sourceLatex?: string;
   variable?: string;
   parameters?: Record<string, number>;
   bindings?: Record<string, FunctionDefinition>;

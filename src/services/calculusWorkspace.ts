@@ -1,3 +1,4 @@
+export const calculusRevisionKey = "function-lab-calculus-revision";
 export const calculusWorkspaceKey = "function-lab-calculus-v2";
 export const defaultCalculusWorkspace = {
   mode: "integral" as "integral" | "derivative" | "taylor",

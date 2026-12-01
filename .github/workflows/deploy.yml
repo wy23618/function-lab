@@ -20,6 +20,22 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - name: Install browser for critical workflows
+        run: npx playwright install --with-deps chromium
+      - name: Browser smoke tests
+        env:
+          LAB_CHROMIUM: '1'
+        run: |
+          mkdir -p .runtime
+          npm run dev -- --port 5173 --strictPort > .runtime/vite.log 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          for attempt in {1..30}; do curl -fsS http://127.0.0.1:5173/ >/dev/null && break; sleep 1; done
+          npm run test:integral-import
+          npm run test:project-roundtrip
+          node scripts/draft-parameter-browser-check.cjs
+          node scripts/study-browser-check.cjs
+          node scripts/limit-study-browser-check.cjs
       - name: Deploy production
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: npx wrangler deploy

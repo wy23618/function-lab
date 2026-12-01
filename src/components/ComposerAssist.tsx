@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { ChevronDown, X } from "lucide-react";
 import type { MathInputAction } from "../utils/mathInput";
 import MathFormula from "./MathFormula";
+import { buildPiecewise, readPieces, type Piece } from "../services/piecewise";
 
 export const studyExamples = [
   ["三角", "sin(x)"],
@@ -22,9 +23,13 @@ export const studyExamples = [
 export default function ComposerAssist({
   edit,
   onExpression,
+  expression,
+  variable = "x",
 }: {
   edit: (action: MathInputAction, touch: boolean) => void;
   onExpression: (text: string) => void;
+  expression: string;
+  variable?: string;
 }) {
   const [open, setOpen] = useState<"examples" | "piecewise" | null>(null);
   const assistRef = useRef<HTMLDivElement>(null);
@@ -48,10 +53,42 @@ export default function ComposerAssist({
       document.removeEventListener("keydown", escape);
     };
   }, [open]);
-  const [left, setLeft] = useState("-1"),
-    [right, setRight] = useState("2"),
-    [split, setSplit] = useState("0"),
-    [inclusive, setInclusive] = useState(false);
+  const [pieces, setPieces] = useState<Piece[]>([]);
+  const [pieceError, setPieceError] = useState("");
+  const [pieceVariable, setPieceVariable] = useState(variable);
+  const [declaration, setDeclaration] = useState("");
+  function updatePiece(index: number, change: Partial<Piece>) {
+    setPieces(
+      pieces.map((piece, row) =>
+        row === index ? { ...piece, ...change } : piece,
+      ),
+    );
+    setPieceError("");
+  }
+  function openPieces() {
+    if (open === "piecewise") {
+      setOpen(null);
+      return;
+    }
+    const head = expression.match(
+      /^\s*(?:[A-Za-z][A-Za-z0-9_]*\s*\(\s*([A-Za-z])\s*\)|y)\s*=\s*/,
+    );
+    const nextVariable = head?.[1] || variable;
+    setPieceVariable(nextVariable);
+    const [body] = expression.slice(head?.[0].length ?? 0).split(";");
+    const existing = readPieces(body);
+    setDeclaration(head?.[0] ?? "");
+    setPieces(
+      existing.length
+        ? existing
+        : [
+            { expression: body || "-1", condition: `${nextVariable}<0` },
+            { expression: "2", condition: `${nextVariable}>=0` },
+          ],
+    );
+    setPieceError("");
+    setOpen("piecewise");
+  }
   const quick: [string, MathInputAction][] = [
     ["a/b", { type: "template", value: "($)/(1)", select: "1" }],
     ["x²", { type: "insert", value: "^2" }],
@@ -63,17 +100,22 @@ export default function ComposerAssist({
   return (
     <div className="composer-assist" ref={assistRef}>
       <div className="composer-shortcuts" aria-label="快捷数学输入">
-        {quick.map(([title, action]) => (
-          <button
-            key={title}
-            type="button"
-            aria-label={`插入 ${title}`}
-            onPointerDown={(e) => e.preventDefault()}
-            onClick={() => edit(action, false)}
-          >
-            {title}
-          </button>
-        ))}
+        <details className="composer-symbols">
+          <summary>常用符号</summary>
+          <div className="composer-symbol-menu">
+            {quick.map(([title, action]) => (
+              <button
+                key={title}
+                type="button"
+                aria-label={`插入 ${title}`}
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => edit(action, false)}
+              >
+                {title}
+              </button>
+            ))}
+          </div>
+        </details>
         <button
           type="button"
           className={open === "examples" ? "active" : ""}
@@ -87,7 +129,7 @@ export default function ComposerAssist({
           type="button"
           className={open === "piecewise" ? "active" : ""}
           aria-expanded={open === "piecewise"}
-          onClick={() => setOpen(open === "piecewise" ? null : "piecewise")}
+          onClick={openPieces}
         >
           分段
         </button>
@@ -134,46 +176,73 @@ export default function ComposerAssist({
             </div>
           ) : (
             <div className="piecewise-builder">
-              <label>
-                分界点
-                <input
-                  aria-label="分段分界点"
-                  value={split}
-                  onChange={(e) => setSplit(e.target.value)}
-                />
-              </label>
-              <label>
-                左段 f(x)
-                <input
-                  aria-label="分段左式"
-                  value={left}
-                  onChange={(e) => setLeft(e.target.value)}
-                />
-              </label>
-              <label>
-                右段 f(x)
-                <input
-                  aria-label="分段右式"
-                  value={right}
-                  onChange={(e) => setRight(e.target.value)}
-                />
-              </label>
-              <label className="piecewise-inclusive">
-                <input
-                  type="checkbox"
-                  checked={inclusive}
-                  onChange={(e) => setInclusive(e.target.checked)}
-                />
-                分界点归左段
-              </label>
+              {pieces.map((piece, index) => (
+                <div className="piecewise-row" key={index}>
+                  <label>
+                    表达式{" "}
+                    <input
+                      aria-label={`第 ${index + 1} 段表达式`}
+                      value={piece.expression}
+                      onChange={(event) =>
+                        updatePiece(index, { expression: event.target.value })
+                      }
+                    />
+                  </label>
+                  <label>
+                    成立条件{" "}
+                    <input
+                      aria-label={`第 ${index + 1} 段成立条件`}
+                      value={piece.condition}
+                      placeholder={`${pieceVariable}=0`}
+                      onChange={(event) =>
+                        updatePiece(index, { condition: event.target.value })
+                      }
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    aria-label={`删除第 ${index + 1} 段`}
+                    disabled={pieces.length === 1}
+                    onClick={() => {
+                      setPieces(pieces.filter((_, row) => row !== index));
+                      setPieceError("");
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                disabled={pieces.length >= 20}
+                onClick={() =>
+                  setPieces([...pieces, { expression: "", condition: "" }])
+                }
+              >
+                添加一段
+              </button>
+              {pieceError && <small role="alert">{pieceError}</small>}
               <button
                 type="button"
                 className="primary"
                 onClick={() => {
-                  onExpression(
-                    `x${inclusive ? "<=" : "<"}(${split}) ? (${left}) : (${right})`,
-                  );
-                  setOpen(null);
+                  try {
+                    const restriction = expression.includes(";")
+                      ? expression.slice(expression.indexOf(";"))
+                      : "";
+                    onExpression(
+                      declaration +
+                        buildPiecewise(pieces, pieceVariable) +
+                        restriction,
+                    );
+                    setOpen(null);
+                  } catch (failure) {
+                    setPieceError(
+                      failure instanceof Error
+                        ? failure.message
+                        : "请检查分段条件。",
+                    );
+                  }
                 }}
               >
                 使用这个分段函数

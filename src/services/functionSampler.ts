@@ -2,6 +2,7 @@ import type { FunctionDefinition, GraphPoint } from "../types/function";
 import { compileExpression, domainContains } from "./expressionParser";
 import { expressionContext } from "./functionContext";
 import { estimateSlope } from "./numericalDerivative";
+import { approximateSide, expressionBreaks, samplingFeatures } from "./expressionBreaks";
 
 const cache = new WeakMap<
   FunctionDefinition,
@@ -67,6 +68,7 @@ export function evaluateFunction(fn: FunctionDefinition, x: number): number {
     }
   ).domainConstraints;
   try {
+    let branchSlope = NaN;
     for (const constraint of constraints ?? []) {
       if (
         !domainContains(
@@ -79,24 +81,23 @@ export function evaluateFunction(fn: FunctionDefinition, x: number): number {
     for (const check of fn.differentiabilityChecks ?? []) {
       const z = compiledExpression(check.argument, fn)(x);
       if (!Number.isFinite(z)) return NaN;
-      if (
-        !Number.isFinite(
-          estimateSlope(
-            check.source
-              ? (value) =>
-                  evaluateFunction(
-                    contextualDerivativeSource(fn, check.source!),
-                    value,
-                  )
-              : compiledExpression(check.expression, fn),
-            z,
-          ),
-        )
-      )
-        return NaN;
+      const source = check.source ? contextualDerivativeSource(fn, check.source) : undefined;
+      const measuredSlope = estimateSlope(
+        source ? (value) => evaluateFunction(source, value) : compiledExpression(check.expression, fn),
+        z,
+      );
+      if (!Number.isFinite(measuredSlope)) return NaN;
+      if (source && check === fn.differentiabilityChecks?.at(-1) &&
+          check.argument === (fn.variable || "x") &&
+          /^d\^\d+\/dx\^\d+$/.test(fn.transformHistory.at(-1)?.rule ?? "") &&
+          source.currentExpression.includes("?") && expressionBreaks(source).includes(z))
+        branchSlope = measuredSlope;
     }
     const evaluate = compiledExpression(fn.currentExpression, fn),
       value = evaluate(x);
+    if (Number.isFinite(branchSlope) &&
+        (!Number.isFinite(value) || Math.abs(value - branchSlope) > 1e-5 * (1 + Math.abs(branchSlope))))
+      return branchSlope;
     if (Number.isFinite(value) || !fn.differentiabilityChecks?.length)
       return value;
     // A symbolic derivative can introduce 0/0 at a removable point (e.g.
@@ -121,6 +122,26 @@ export function evaluateFunction(fn: FunctionDefinition, x: number): number {
   } catch {
     return NaN;
   }
+}
+
+export function endpointMarkers(fn: FunctionDefinition, min: number, max: number) {
+  if (fn.kind !== "function") return [];
+  const evaluate = (point: number) => evaluateFunction(fn, point);
+  const markers: (GraphPoint & { filled: boolean })[] = [];
+  const near = (first: number, second: number) =>
+    Math.abs(first - second) <= 1e-5 * (1 + Math.abs(first) + Math.abs(second));
+  for (const x of expressionBreaks(fn)) {
+    if (x < min || x > max || x < fn.domain.min || x > fn.domain.max) continue;
+    const value = evaluate(x);
+    const sides = [approximateSide(evaluate, x, -1), approximateSide(evaluate, x, 1)].filter(Number.isFinite);
+    if (Number.isFinite(value) && (fn.currentExpression.includes("?") || sides.length !== 2 || sides.some(side => !near(value, side))))
+      markers.push({ x, y: value, filled: true });
+    for (const y of sides) {
+      if (!near(value, y) && !markers.some(marker => marker.x === x && near(marker.y, y)))
+        markers.push({ x, y, filled: false });
+    }
+  }
+  return markers;
 }
 
 export function sampleFunction(
@@ -230,9 +251,24 @@ export function sampleFunction(
       }
     } else current.push(right);
   };
-  for (let i = 0; i <= count; i++) {
-    const x = min + ((max - min) * i) / count,
-      y = evaluateFunction(fn, x);
+  const features = samplingFeatures(fn, min, max, count);
+  const breaks = [...expressionBreaks(fn), ...features.cuts].filter(point => point >= min && point <= max);
+  const grid = Array.from({ length: count + 1 }, (_, index) => min + ((max - min) * index) / count);
+  grid.push(...features.seeds);
+  for (const point of breaks) {
+    const step = Math.max(1, Math.abs(point)) * 1e-8;
+    if (point - step > min) grid.push(point - step);
+    if (point + step < max) grid.push(point + step);
+    grid.push(point);
+  }
+  const breakSet = new Set(breaks.filter(point => point !== fn.domain.min && point !== fn.domain.max));
+  for (const x of [...new Set(grid)].sort((left, right) => left - right)) {
+    if (breakSet.has(x)) {
+      flush();
+      previous = undefined;
+      continue;
+    }
+    const y = evaluateFunction(fn, x);
     if (!Number.isFinite(y)) {
       flush();
       previous = undefined;
